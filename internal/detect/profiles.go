@@ -230,6 +230,14 @@ func Profiles() []AgentProfile {
 			Caps:         stdCaps(protocol.AgentCaps{Plans: true, Todos: true, Steer: true}),
 			LoginHint:    "Run `hermes setup` in a terminal to configure a provider, then retry.",
 		},
+		{
+			ID:        "rovo",
+			Name:      "Rovo CLI",
+			Mark:      "generic",
+			Launches:  []Launch{{Command: "rovo", Args: []string{"acp"}}},
+			Auth:      AuthKind{Type: "none"},
+			LoginHint: "Run `rovo` in a terminal and sign in if prompted, then retry.",
+		},
 	}
 }
 
