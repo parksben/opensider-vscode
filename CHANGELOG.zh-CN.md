@@ -2,6 +2,11 @@
 
 [English](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.md)
 
+## 0.3.20
+
+重建会话时，前文改为保留最近的对话，长会话在重新生成、fork 或切换 Agent 后仍围绕当前任务继续，不再串回旧任务。
+过长的消息与工具命令会被裁剪，避免挤掉最近的上下文。
+
 ## 0.3.19
 
 完整工作区历史改用 IndexedDB，避免同步 localStorage 写入阻塞面板。

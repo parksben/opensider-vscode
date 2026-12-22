@@ -2,6 +2,11 @@
 
 [中文](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.zh-CN.md)
 
+## 0.3.20
+
+Rebuilt sessions now carry the newest conversation turns instead of the oldest ones, so long chats stay on the current task after regeneration, forks, or agent switches.
+Oversized messages and tool commands are clipped so recent context is preserved.
+
 ## 0.3.19
 
 Full workspace transcripts now use IndexedDB instead of synchronous localStorage.
