@@ -18,3 +18,7 @@ Use a fixed persistence window reading the latest snapshot instead of cancelling
 - Each host ACP stream frame is not a React state boundary. `App` accumulates `update` payloads per local session and applies them once in the next animation frame.
 - Usage updates remain separate and are not converted into transcript messages.
 - Transcript persistence stays suppressed while a turn is running; only settings changes persist immediately. A `turn.end` or panel shutdown writes the final transcript once.
+
+## Session take-over context
+
+`buildForkContext` keeps the newest messages: it fills from the end of the transcript with a 20,000-character budget. Each message body (text plus tool markers) is clipped to 4,000 characters keeping both ends, and only the last eight tool markers are kept with each label clipped to 120 characters. The prior head slice kept only the oldest turns, so a long session replaying itself through `session/new` (for example after regenerating once the context was full) answered an old task. The `User:` / `Assistant:` block format and `wrapForkContext` wrapper stay unchanged so `repairCollapsedMessages` and existing stored sessions remain compatible.

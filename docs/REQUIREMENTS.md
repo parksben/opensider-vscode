@@ -17,3 +17,8 @@
 - While a turn is running, typing, switching sessions, and interacting with the page must remain responsive.
 - Streamed ACP updates are coalesced into an animation-frame batch before rebuilding React message state.
 - The UI must not write or mirror transcript bodies on every stream frame. It may persist settings immediately and transcript state at turn end or panel shutdown.
+
+## Session take-over context
+
+- When a fresh ACP session takes over a local transcript (regenerate, revise, fork, agent switch, or `session/load` fallback), the carried prior context must keep the most recent turns of the current task, not the oldest turns of the session.
+- Truncated context must fill from the newest message backwards. Oversized commands and tool labels must be capped so they cannot crowd out recent conversation, and the context must stay in the `User:` / `Assistant:` transcript shape used by recovery parsing.
