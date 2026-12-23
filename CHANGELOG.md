@@ -2,6 +2,12 @@
 
 [中文](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.zh-CN.md)
 
+## 0.4.1
+
+Added a conversation navigator rail for jumping between user messages in long chats.
+Refined the UI with theme-aware auto-hiding overlay scrollbars and a calmer dot rail.
+Fixed permission onboarding popping up on reload; it now appears only for live agent tool calls or explicit user action.
+
 ## 0.4.0
 
 Redesigned the side panel with a right navigation rail, left session drawer, and dedicated Agent and Settings pages.

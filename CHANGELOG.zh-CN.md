@@ -2,6 +2,12 @@
 
 [English](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.md)
 
+## 0.4.1
+
+新增会话消息导航缩略条，支持在长会话中快速跳转到用户消息。
+优化界面：滚动条改为随主题自动隐藏的 overlay 样式，消息导航圆点去掉 hover 强调效果。
+修复插件重载/会话回放时弹出权限引导的问题；现在仅实时 Agent 工具调用或用户主动操作时才弹出。
+
 ## 0.4.0
 
 侧栏布局重构：右侧导航栏、左侧会话抽屉，以及独立的 Agent 与设置页面。
