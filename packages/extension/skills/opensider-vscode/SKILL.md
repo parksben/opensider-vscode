@@ -102,9 +102,11 @@ tell the user to drag the bare host binary, VS Code, or Chrome into a permission
 - **macOS** — microphone, screen recording, accessibility, and Apple Events automation
   belong to `OpenSider Permission Helper.app` under `~/.opensider/runtime/`, not to the
   bare host or VS Code. The host's `permissions status|ensure|open|run` subcommands and
-  the settings panel open a draggable Helper window and the matching System Settings
-  pane. Run permission-sensitive commands through `permissions run -- <command> [args...]`
-  so TCC attributes them to the Helper; updating may require granting again.
+  the settings panel open a Helper window whose row buttons request permissions and open
+  the matching System Settings pane; Automation uses the system prompt, while
+  drag-capable panes also accept the draggable Helper icon. Run permission-sensitive
+  commands through `permissions run -- <command> [args...]` so TCC attributes them to the
+  Helper; updating may require granting again.
 - **Windows** — screen capture and UI automation need no per-app grant; microphone access
   is a global privacy setting. `permissions status` diagnoses it and
   `permissions open microphone` opens Windows microphone privacy settings; elevation
