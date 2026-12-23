@@ -23,6 +23,16 @@
 - When a fresh ACP session takes over a local transcript (regenerate, revise, fork, agent switch, or `session/load` fallback), the carried prior context must keep the most recent turns of the current task, not the oldest turns of the session.
 - Truncated context must fill from the newest message backwards. Oversized commands and tool labels must be capped so they cannot crowd out recent conversation, and the context must stay in the `User:` / `Assistant:` transcript shape used by recovery parsing.
 
+## System permissions (macOS / Windows / Linux)
+
+- On macOS, microphone, screen recording, accessibility, and automation (Apple Events) must be granted to a stable app identity instead of a bare host binary. Both plugins share `OpenSider Permission Helper.app` under `~/.opensider/runtime/` (fixed bundle ID, Info.plist usage descriptions, and app icon).
+- Permission onboarding is a native window: a draggable OpenSider icon (dragged as a file URL), each permission's current status, per-row "Open Settings", and "Reveal in Finder". Opening it automatically opens the relevant System Settings privacy pane and triggers standard authorization requests where available (microphone, accessibility, screen recording) so the user can also drag the window icon into the list. Reopening from the sidebar or CLI refreshes the state.
+- Onboarding must not interrupt normal chat or startup. The settings drawer has a System permissions section with status, refresh, and an open-helper action; when an Agent tool call contains recording/screen/automation commands, the Host checks the relevant permissions and opens onboarding for missing ones (debounced per capability). `permissions.status` / `permissions.open` wire commands and `opensider permissions status|open|ensure|run` CLI expose the same capability; old Hosts returning `host.unsupported` degrade silently in the panel.
+- On macOS, `permissions run -- <command>` and helper-backed operations run inside the Helper App launched through LaunchServices so TCC attributes them to the Helper's stable identity. Commands run directly under the Host / Chrome / VS Code process tree still belong to their own responsible apps and must not be reported as granted by the Helper.
+- Windows has no equivalent per-app draggable grant: the permissions panel shows diagnostics/guidance, opens `ms-settings:` deep links for microphone privacy, and explains that screen capture/UI automation need no per-app grant while elevation uses standard UAC.
+- Linux shows platform diagnostics: X11 usually needs no grant; Wayland screen capture depends on `xdg-desktop-portal` ScreenCast and automation on `ydotool`/uinput/AT-SPI. Provide actionable guidance instead of a fake draggable permission window.
+- The Helper is created from the current host binary and ad-hoc signed when no Developer ID is available; updates or rebuilds can change the signing identity and require re-granting, which the permissions panel must surface. A future Developer ID signature can keep the same Helper bundle ID for stable grants.
+
 ## Restore checkpoint
 
 - Hovering a sent user message reveals a centered Restore Checkpoint row above the message bubble; it must also be visible when keyboard-focused.
