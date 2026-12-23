@@ -1360,7 +1360,7 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 	if skillPrefix != "" {
 		skillPrefix += "\n\n"
 	}
-	permissionHint := h.permissionPromptHint(str(msg["text"]))
+	permissionHint := h.permissionPromptHint()
 	stop, err := runtime.client.Prompt(skillPrefix + windowBlock + currentFile + prefix + permissionHint + str(msg["text"]))
 	interrupted, done := h.endPrompt(runtime)
 	if done != nil {

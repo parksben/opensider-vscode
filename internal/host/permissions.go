@@ -108,31 +108,10 @@ func permissionNames(capabilities []sysperm.Capability) string {
 	return strings.Join(names, ",")
 }
 
-func (h *Host) permissionPromptHint(text string) string {
-	if runtime.GOOS != "darwin" {
-		return ""
-	}
-	lower := strings.ToLower(text)
-	matched := false
-	for _, word := range []string{
-		"录音", "录屏", "麦克风", "屏幕录制", "自动化", "辅助功能", "语音",
-		"osascript", "screencapture", "ffmpeg", "system events", "apple events",
-		"applescript", "cliclick", "xdotool", "screen recording", "microphone",
-	} {
-		if strings.Contains(lower, word) {
-			matched = true
-			break
-		}
-	}
-	if !matched {
-		return ""
-	}
+func (h *Host) permissionPromptHint() string {
 	cli := "opensider-vscode-host permissions"
 	if exe, err := os.Executable(); err == nil && exe != "" {
-		cli = fmt.Sprintf("%q permissions", exe)
+		cli = `"` + strings.ReplaceAll(exe, `"`, `\"`) + `" permissions`
 	}
-	return fmt.Sprintf(
-		"[System permissions] For macOS microphone/screen recording or UI automation, first run `%s ensure <microphone screen accessibility automation>` and run the sensitive command through `%s run -- <command>` so it uses the OpenSider permission helper.\n\n",
-		cli, cli,
-	)
+	return sysperm.PromptGuidance(runtime.GOOS, cli)
 }
