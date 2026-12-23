@@ -288,7 +288,7 @@ function ChatScene() {
       }),
     );
     const timer = window.setTimeout(() => {
-      const fold = document.querySelector(".cs-thread button");
+      const fold = document.querySelector(".cs-thread button[class*='group/fold']");
       if (fold instanceof HTMLButtonElement) fold.click();
       window.setTimeout(markReady, 60);
     }, 80);
@@ -328,6 +328,7 @@ function ChatScene() {
             onCancel={noop}
             onFork={noop}
             onRegenerate={noop}
+            onRestoreCheckpoint={() => false}
             onPickAttachments={noopAsync}
             onPasteImages={noopAsync}
             onUploadFiles={noopAsync}
@@ -397,6 +398,7 @@ function ChatBody({
           onCancel={noop}
           onFork={noop}
           onRegenerate={noop}
+          onRestoreCheckpoint={() => false}
           onPickAttachments={noopAsync}
           onPasteImages={noopAsync}
           onUploadFiles={noopAsync}
