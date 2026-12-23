@@ -29,3 +29,11 @@
 - Clicking asks for confirmation. Confirming removes that user message and every later message from the local transcript, cancels any running turn in that session, clears its todos, queue, and pending cards, drops every old ACP binding for the session, rebuilds the prior context from the remaining messages, and starts a fresh ACP session with that context ready for the next prompt. The removed message is not resent automatically. Workspace files already changed by the agent are not reverted.
 - The first user message offers the same action: confirming clears the transcript, resets an automatic title, keeps a manually written title, and starts a fresh ACP session.
 - If the composer is empty, the removed user message's text and attachments are restored into it so it can be edited and resent; an existing draft is never overwritten.
+
+## Session titles
+
+- New and untitled sessions show the default `New Chat` / `新会话` label without storing that label in the session data.
+- After the first exchange has a user message and an Agent reply, the connected Agent summarizes a short title in an isolated request that does not enter or pollute the chat context and does not add messages or progress to the sidebar.
+- The default label remains visible while the title is being generated. Once generated, the session shows the summarized title. A manual rename takes effect immediately and stays fixed; later messages and late generation results must not overwrite it.
+- Existing non-empty titles (including old titles derived from the first message) are not regenerated automatically, and later messages do not change them. Only when the first exchange no longer exists (clearing or editing the first user message, restoring a checkpoint to empty history) does an automatic title reset to the placeholder and regenerate after the next first reply.
+- Failures, timeouts, unsupported old Hosts, or empty results keep the placeholder without blocking chat or showing a global error. The same failed exchange is not retried on every streaming update; a later exchange may retry. Deleting, renaming, disconnecting, restoring checkpoints, and editing the first message must discard stale requests and late results so a title is neither generated twice nor written to the wrong session.
