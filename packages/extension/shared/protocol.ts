@@ -334,6 +334,11 @@ export type ExtToHost =
   | { type: "fs.upload"; requestId: string; name: string; dir?: string; base64: string }
   | { type: "fs.save"; requestId: string; name?: string; imageBase64: string; mime: "image/jpeg" }
   | { type: "fs.preview"; requestId: string; path: string }
+  /**
+   * Ask the host to summarize a session title in an isolated one-shot ACP session.
+   * Older hosts reply `host.unsupported`; the extension treats that as a silent failure.
+   */
+  | { type: "title.generate"; requestId: string; prompt: string }
   | { type: "model.set"; modelId: string; sessionId?: string }
   | {
       type: "permission.reply";
@@ -403,6 +408,7 @@ export type HostToExt =
     }
   | { type: "agentOptions"; options: AgentOption[] }
   | { type: "skills"; items: SkillItem[] }
+  | { type: "title.generated"; requestId: string; title?: string; error?: string }
   | { type: "fs.picked"; requestId: string; items: AttachmentItem[]; cancelled?: boolean; error?: string }
   | { type: "fs.saved"; requestId: string; items: AttachmentItem[]; error?: string }
   | { type: "fs.uploaded"; requestId: string; items: AttachmentItem[]; error?: string }

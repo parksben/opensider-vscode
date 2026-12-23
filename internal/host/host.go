@@ -1102,6 +1102,10 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 		return nil
 	case "prompt":
 		return h.handlePrompt(msg)
+	case "title.generate":
+		// Title generation uses a one-shot hidden ACP session and reports its own errors.
+		h.handleTitleGenerate(msg)
+		return nil
 	case "cancel":
 		sessionID := str(msg["sessionId"])
 		if sessionID == "" {
