@@ -2,6 +2,12 @@
 
 [English](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.md)
 
+## 0.4.2
+
+修复 macOS 权限状态识别：屏幕录制与辅助功能重新授权后会正确显示为已授权。
+清理 Helper ad-hoc 身份变化后残留的失效 TCC 记录，并移除会误用其他进程权限的直接执行回退。
+权限状态统一通过 LaunchServices 启动 Helper 查询，启动与刷新更可靠。
+
 ## 0.4.1
 
 新增会话消息导航缩略条，支持在长会话中快速跳转到用户消息。

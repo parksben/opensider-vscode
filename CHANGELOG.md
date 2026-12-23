@@ -2,6 +2,12 @@
 
 [中文](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.zh-CN.md)
 
+## 0.4.2
+
+Fixed macOS permission status so Screen Recording and Accessibility show as granted after re-authorization.
+Cleared stale TCC records when the ad-hoc Helper identity changes and removed the direct-execution status fallback that could report the wrong process's permissions.
+Permission status queries now consistently launch the Helper through LaunchServices with more reliable handling.
+
 ## 0.4.1
 
 Added a conversation navigator rail for jumping between user messages in long chats.
