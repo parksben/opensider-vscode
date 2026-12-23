@@ -63,6 +63,8 @@ func TestSplitPutsSessionsInTheWorkspaceAndPrefsInGlobal(t *testing.T) {
 		"agentMode":          "unattended",
 		"theme":              "dark",
 		"locale":             "zh",
+		"activeTab":          "agent",
+		"drawerPinned":       true,
 		"selectedProviderId": "cursor",
 	})
 	for _, key := range []string{"sessions", "selectedId", "agentMode"} {
@@ -73,7 +75,7 @@ func TestSplitPutsSessionsInTheWorkspaceAndPrefsInGlobal(t *testing.T) {
 			t.Fatalf("%s leaked into the global file", key)
 		}
 	}
-	for _, key := range []string{"theme", "locale", "selectedProviderId"} {
+	for _, key := range []string{"theme", "locale", "activeTab", "drawerPinned", "selectedProviderId"} {
 		if _, ok := global[key]; !ok {
 			t.Fatalf("%s must be global", key)
 		}

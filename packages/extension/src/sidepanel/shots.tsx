@@ -241,10 +241,10 @@ function PanelHeader(props: { status: "idle" | "ready"; sessionTitle: string }) 
   return (
     <Header
       locale={locale}
+      tab="sessions"
       status={props.status}
       sessionTitle={props.sessionTitle}
-      sessionsOpen={false}
-      onToggleSessions={noop}
+      drawerPinned={false}
     />
   );
 }

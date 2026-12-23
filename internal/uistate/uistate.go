@@ -39,7 +39,7 @@ const tombstoneTTL = 30 * 24 * time.Hour
 // The split is "does this describe the user, or the project?":
 //
 //   - theme / locale: how the user reads the panel. Global, obviously.
-//   - sessionsOpen / sessionDrawerWidth: panel furniture, same reasoning.
+//   - activeTab / drawerPinned / sessionDrawerWidth: panel furniture, same reasoning.
 //   - onboardingCompleted: whether an agent has ever been set up on this machine. Per
 //     workspace it would re-run onboarding for every new folder.
 //   - selectedProviderId / selectedModelId / selectedModelByProvider: which CLI is
@@ -55,7 +55,8 @@ const tombstoneTTL = 30 * 24 * time.Hour
 var globalKeys = []string{
 	"theme",
 	"locale",
-	"sessionsOpen",
+	"activeTab",
+	"drawerPinned",
 	"sessionDrawerWidth",
 	"onboardingCompleted",
 	"selectedProviderId",

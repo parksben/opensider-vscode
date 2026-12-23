@@ -141,6 +141,12 @@ export function autoQuestionAnswers(
   });
 }
 
+export type MainTab = "sessions" | "agent" | "settings";
+
+export function isMainTab(value: unknown): value is MainTab {
+  return value === "sessions" || value === "agent" || value === "settings";
+}
+
 export type PersistedState = {
   version: 1;
   savedAt?: string;
@@ -156,6 +162,9 @@ export type PersistedState = {
   agentOptionByProvider?: Record<string, Record<string, string>>;
   selectedProviderId?: string;
   onboardingCompleted?: boolean;
+  activeTab?: MainTab;
+  drawerPinned?: boolean;
+  /** @deprecated Legacy drawer open state; migrated to pinned when drawerPinned is absent. */
   sessionsOpen?: boolean;
   sessionDrawerWidth?: number;
   /** Unsent messages per local session id. Absent on states written before queues persisted. */
@@ -399,7 +408,8 @@ export type LoadedState = {
   agentOptionByProvider: Record<string, Record<string, string>>;
   selectedProviderId: string;
   onboardingCompleted: boolean;
-  sessionsOpen: boolean;
+  activeTab: MainTab;
+  drawerPinned: boolean;
   sessionDrawerWidth: number;
   sessions: Session[];
   deletedSessions: Record<string, string>;
@@ -431,7 +441,8 @@ function emptyLoaded(savedAt?: string): LoadedState {
     agentOptionByProvider: {},
     selectedProviderId: "",
     onboardingCompleted: false,
-    sessionsOpen: false,
+    activeTab: "sessions",
+    drawerPinned: false,
     sessionDrawerWidth: SESSION_DRAWER_DEFAULT,
     sessions: [],
     deletedSessions: {},
@@ -503,7 +514,8 @@ export function fromPersisted(data: PersistedState | undefined | null): LoadedSt
     agentOptionByProvider,
     selectedProviderId,
     onboardingCompleted,
-    sessionsOpen: data.sessionsOpen === true,
+    activeTab: isMainTab(data.activeTab) ? data.activeTab : "sessions",
+    drawerPinned: data.drawerPinned !== undefined ? data.drawerPinned === true : data.sessionsOpen === true,
     sessionDrawerWidth: clampSessionDrawerWidth(data.sessionDrawerWidth ?? SESSION_DRAWER_DEFAULT),
     sessions,
     deletedSessions: data.deletedSessions ?? {},
@@ -532,7 +544,8 @@ export function toPersistedState(state: {
   agentOptionByProvider: Record<string, Record<string, string>>;
   selectedProviderId: string;
   onboardingCompleted: boolean;
-  sessionsOpen: boolean;
+  activeTab: MainTab;
+  drawerPinned: boolean;
   sessionDrawerWidth: number;
   sessions: Session[];
   deletedSessions: Record<string, string>;
@@ -552,7 +565,8 @@ export function toPersistedState(state: {
     agentOptionByProvider: Object.keys(state.agentOptionByProvider).length ? state.agentOptionByProvider : undefined,
     selectedProviderId: state.selectedProviderId || undefined,
     onboardingCompleted: state.onboardingCompleted || undefined,
-    sessionsOpen: state.sessionsOpen,
+    activeTab: state.activeTab,
+    drawerPinned: state.drawerPinned,
     sessionDrawerWidth: clampSessionDrawerWidth(state.sessionDrawerWidth),
     ...(Object.keys(state.queues).length ? { queues: state.queues } : {}),
     sessions: state.sessions.map(serializeSession),

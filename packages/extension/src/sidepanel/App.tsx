@@ -29,12 +29,15 @@ import type { ChatMessage, PermissionRequest, PlanPrompt, QuestionPrompt, TodoIt
 import { AgentSetup } from "./components/AgentSetup";
 import { ChatPane } from "./components/ChatPane";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { AgentPage } from "./components/AgentPage";
 import { Header } from "./components/Header";
+import { NavRail } from "./components/NavRail";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { UninstallDialog } from "./components/UninstallDialog";
 import { COMPOSER_ACTION_FLAT_PX, ICON_ONLY_MAIN_PX, MODEL_NARROW_MAIN_PX } from "./layout";
 import { PermissionBar } from "./components/PermissionBar";
 import { SessionDrawer } from "./components/SessionDrawer";
+import { SettingsPage } from "./components/SettingsPage";
 import { applyLocale, detectBrowserLocale, readCachedLocale, writeCachedLocale, t, type Locale } from "./i18n";
 import { BindRegistry, findSessionIdByAcpId } from "./session-bind";
 import { displayMentionText } from "./mentions";
@@ -80,6 +83,7 @@ import {
   type AgentMode,
   type ArchivedSessionBody,
   type LoadedState,
+  type MainTab,
   type Session,
 } from "./persist";
 
@@ -142,7 +146,9 @@ export function App() {
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [sawAgents, setSawAgents] = useState(false);
   const [progress, setProgress] = useState<AgentProgress>();
-  const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<MainTab>("sessions");
+  const [drawerPinned, setDrawerPinned] = useState(false);
+  const [drawerOverlayOpen, setDrawerOverlayOpen] = useState(false);
   const [systemPermissions, setSystemPermissions] = useState<SystemPermissionsReport>();
   const [permissionsLoading, setPermissionsLoading] = useState(false);
   // Bumped on a resend/edit (a replay turn): truncating the tail shrinks the transcript,
@@ -259,6 +265,7 @@ export function App() {
   const runningIdsRef = useRef<Set<string>>(new Set());
   const permissionsRequestRef = useRef("");
   const permissionsWatchdogRef = useRef(0);
+  const drawerCloseTimerRef = useRef(0);
   const titleJobsRef = useRef(new Map<string, TitleJob>());
   const titleRequestsRef = useRef(new Map<string, TitleRequest>());
   const titleTimersRef = useRef(new Map<string, number>());
@@ -339,7 +346,9 @@ export function App() {
     setAgentOptionByProvider(state.agentOptionByProvider);
     setSelectedProviderId(state.selectedProviderId);
     setOnboardingCompleted(state.onboardingCompleted);
-    setSessionsOpen(state.sessionsOpen);
+    setActiveTab(state.activeTab);
+    setDrawerPinned(state.drawerPinned);
+    setDrawerOverlayOpen(false);
     setDrawerWidth(state.sessionDrawerWidth);
     setDeletedSessions(state.deletedSessions);
     setShareActiveFile(state.shareActiveFile);
@@ -697,6 +706,30 @@ export function App() {
   const refreshSystemPermissions = () => requestPermissions("status");
   const openSystemPermissions = (capabilities?: SystemPermission[]) =>
     requestPermissions("open", capabilities);
+
+  const openSessionDrawer = useCallback(() => {
+    window.clearTimeout(drawerCloseTimerRef.current);
+    drawerCloseTimerRef.current = 0;
+    setDrawerOverlayOpen(true);
+  }, []);
+
+  const closeSessionDrawerSoon = useCallback(() => {
+    window.clearTimeout(drawerCloseTimerRef.current);
+    drawerCloseTimerRef.current = window.setTimeout(() => {
+      drawerCloseTimerRef.current = 0;
+      setDrawerOverlayOpen(false);
+    }, 140);
+  }, []);
+
+  const closeSessionDrawer = useCallback(() => {
+    window.clearTimeout(drawerCloseTimerRef.current);
+    drawerCloseTimerRef.current = 0;
+    setDrawerOverlayOpen(false);
+  }, []);
+
+  useEffect(() => {
+    if (activeTab !== "sessions" || drawerPinned) closeSessionDrawer();
+  }, [activeTab, drawerPinned, closeSessionDrawer]);
 
   const cancelTitleJob = (localId: string) => {
     const job = titleJobsRef.current.get(localId);
@@ -1603,6 +1636,7 @@ export function App() {
     for (const timer of titleTimersRef.current.values()) window.clearTimeout(timer);
     titleTimersRef.current.clear();
     window.clearTimeout(permissionsWatchdogRef.current);
+    window.clearTimeout(drawerCloseTimerRef.current);
   }, []);
 
   useEffect(() => {
@@ -1672,7 +1706,8 @@ export function App() {
       agentOptionByProvider,
       selectedProviderId,
       onboardingCompleted,
-      sessionsOpen,
+      activeTab,
+      drawerPinned,
       drawerWidth,
       deletedSessions,
       shareActiveFile,
@@ -1709,7 +1744,8 @@ export function App() {
         agentOptionByProvider,
         selectedProviderId,
         onboardingCompleted,
-        sessionsOpen,
+        activeTab,
+        drawerPinned,
         sessionDrawerWidth: drawerWidth,
         sessions,
         deletedSessions,
@@ -1750,7 +1786,8 @@ export function App() {
     agentOptionByProvider,
     selectedProviderId,
     onboardingCompleted,
-    sessionsOpen,
+    activeTab,
+    drawerPinned,
     drawerWidth,
     sessions,
     deletedSessions,
@@ -2664,7 +2701,7 @@ export function App() {
     });
     setSessions((current) => [created, ...current]);
     setSelectedId(created.id);
-    setSessionsOpen(true);
+    setActiveTab("sessions");
     if (statusRef.current !== "ready") return;
     if (atTip && source.acpSessionId) {
       requestSession("fork", created.id, source.acpSessionId);
@@ -2778,35 +2815,69 @@ export function App() {
     return <div className="h-full bg-[var(--ink)]" />;
   }
 
+  const updateAvailable =
+    isNewer(release?.latest, EXTENSION_VERSION) || isNewer(release?.latest, release?.version);
+  const versionInfo = {
+    extension: displayVersion(EXTENSION_VERSION) ?? EXTENSION_VERSION,
+    host: displayVersion(release?.version),
+    latest: displayVersion(release?.latest),
+  };
+  const scanning = !sawAgents && status !== "idle" && status !== "ready" && status !== "connecting";
+
+  const retryAgents = () => {
+    setSawAgents(false);
+    setAgents([]);
+    sendRef.current({ type: "agents.detect" });
+    reconnectRef.current();
+  };
+
+  const retryConnection = () => {
+    bindRegistry.current.clear();
+    pendingRegen.current.clear();
+    pendingConnectRef.current = "";
+    connectedProviderRef.current = "";
+    setStatus("starting");
+    setSawAgents(false);
+    setAgents([]);
+    setError(t(locale, "reconnecting"));
+    reconnectRef.current();
+  };
+
+  const toggleDrawerMode = () => {
+    if (drawerPinned) {
+      setDrawerPinned(false);
+      return;
+    }
+    setDrawerPinned(true);
+    closeSessionDrawer();
+  };
+
   return (
     <div className="flex h-full min-h-0">
-      <div ref={mainColumnRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <NavRail
+        locale={locale}
+        activeTab={activeTab}
+        updateAvailable={updateAvailable}
+        onSelect={setActiveTab}
+      />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <Header
           locale={locale}
+          tab={activeTab}
           status={status}
           error={error}
           progress={progress}
           sessionTitle={selected.title}
-          sessionsOpen={sessionsOpen}
-          updateAvailable={
-            isNewer(release?.latest, EXTENSION_VERSION) || isNewer(release?.latest, release?.version)
-          }
-          onShowUpdate={() => setUpdateOpen(true)}
-          onToggleSessions={() => setSessionsOpen((open) => !open)}
-          onRetry={() => {
-            bindRegistry.current.clear();
-            pendingRegen.current.clear();
-            pendingConnectRef.current = "";
-            connectedProviderRef.current = "";
-            setStatus("starting");
-            setSawAgents(false);
-            setAgents([]);
-            setError(t(locale, "reconnecting"));
-            reconnectRef.current();
-          }}
+          drawerPinned={drawerPinned}
+          onRetry={retryConnection}
+          onToggleDrawerMode={activeTab === "sessions" ? toggleDrawerMode : undefined}
         />
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <div className="min-h-0 flex-1">
+        <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          <div
+            ref={mainColumnRef}
+            className={`${activeTab === "sessions" ? "flex flex-col" : "hidden"} min-h-0 min-w-0 flex-1`}
+          >
+            <div className="min-h-0 flex-1">
             {status === "missing" || !onboardingCompleted ? (
               <AgentSetup
                 locale={locale}
@@ -2966,50 +3037,101 @@ export function App() {
               }
             />
             )}
+            </div>
           </div>
+          {activeTab === "agent" ? (
+            <AgentPage
+              locale={locale}
+              status={status}
+              agents={agents}
+              selectedId={selectedProviderId}
+              progress={progress}
+              error={error}
+              scanning={scanning}
+              onSelect={pickAgent}
+              onCancel={cancelConnect}
+              onRetry={retryAgents}
+            />
+          ) : null}
+          {activeTab === "settings" ? (
+            <SettingsPage
+              locale={locale}
+              theme={theme}
+              onTheme={(next) => {
+                applyThemePreference(next);
+                setTheme(next);
+              }}
+              onLocale={(next) => {
+                writeCachedLocale(next);
+                applyLocale(next);
+                setLocale(next);
+              }}
+              versions={versionInfo}
+              checkState={checkState}
+              onCheckUpdate={runCheckUpdate}
+              onShowUninstall={() => setUninstallOpen(true)}
+              systemPermissions={systemPermissions}
+              permissionsLoading={permissionsLoading}
+              onRefreshPermissions={refreshSystemPermissions}
+              onOpenPermissions={openSystemPermissions}
+            />
+          ) : null}
+          {activeTab === "sessions" && drawerPinned ? (
+            <SessionDrawer
+              variant="sidebar"
+              locale={locale}
+              width={drawerWidth}
+              sessions={sessions}
+              selectedId={selected.id}
+              runningIds={runningIds}
+              onWidth={(next) => setDrawerWidth(clampSessionDrawerWidth(next))}
+              onSelect={switchSession}
+              onRename={renameSession}
+              onDelete={deleteSession}
+              onPin={pinSession}
+              onRestore={restoreArchivedSession}
+              onNewSession={newSession}
+            />
+          ) : null}
+          {activeTab === "sessions" && !drawerPinned ? (
+            <>
+              <button
+                type="button"
+                aria-label={t(locale, "expandSessions")}
+                title={t(locale, "expandSessions")}
+                onPointerEnter={openSessionDrawer}
+                onFocus={openSessionDrawer}
+                onClick={openSessionDrawer}
+                className="group absolute inset-y-0 right-0 z-20 flex w-3 items-center justify-end focus:outline-none"
+              >
+                <span
+                  aria-hidden
+                  className="mr-px h-14 w-1 rounded-l-full bg-[var(--line)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
+                />
+              </button>
+              <SessionDrawer
+                variant="overlay"
+                open={drawerOverlayOpen}
+                locale={locale}
+                width={drawerWidth}
+                sessions={sessions}
+                selectedId={selected.id}
+                runningIds={runningIds}
+                onWidth={(next) => setDrawerWidth(clampSessionDrawerWidth(next))}
+                onSelect={switchSession}
+                onRename={renameSession}
+                onDelete={deleteSession}
+                onPin={pinSession}
+                onRestore={restoreArchivedSession}
+                onNewSession={newSession}
+                onClose={closeSessionDrawer}
+                onHoverEnter={openSessionDrawer}
+                onHoverLeave={closeSessionDrawerSoon}
+              />
+            </>
+          ) : null}
         </div>
       </div>
-      {sessionsOpen ? (
-        <SessionDrawer
-          locale={locale}
-          theme={theme}
-          width={drawerWidth}
-          sessions={sessions}
-          selectedId={selected.id}
-          runningIds={runningIds}
-          onWidth={(next) => setDrawerWidth(clampSessionDrawerWidth(next))}
-          onSelect={switchSession}
-          onRename={renameSession}
-          onDelete={deleteSession}
-          onPin={pinSession}
-          onRestore={restoreArchivedSession}
-          onNewSession={newSession}
-          onClose={() => setSessionsOpen(false)}
-          systemPermissions={systemPermissions}
-          permissionsLoading={permissionsLoading}
-          onRefreshPermissions={refreshSystemPermissions}
-          onOpenPermissions={openSystemPermissions}
-          onLocale={(next) => {
-            // Only an explicit pick writes the cache, so the default stays on VS Code's
-            // display language until then.
-            writeCachedLocale(next);
-            applyLocale(next);
-            setLocale(next);
-          }}
-          onTheme={(next) => {
-            applyThemePreference(next);
-            setTheme(next);
-          }}
-          versions={{
-            extension: displayVersion(EXTENSION_VERSION) ?? EXTENSION_VERSION,
-            host: displayVersion(release?.version),
-            latest: displayVersion(release?.latest),
-          }}
-          checkState={checkState}
-          onCheckUpdate={runCheckUpdate}
-          onShowUninstall={() => setUninstallOpen(true)}
-        />
-      ) : null}
       {agentSwitch ? (
         <ConfirmDialog
           locale={locale}
