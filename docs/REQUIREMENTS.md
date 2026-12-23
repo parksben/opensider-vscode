@@ -34,6 +34,15 @@
 - Linux shows platform diagnostics: X11 usually needs no grant; Wayland screen capture depends on `xdg-desktop-portal` ScreenCast and automation on `ydotool`/uinput/AT-SPI. Provide actionable guidance instead of a fake draggable permission window.
 - The Helper is created from the current host binary and ad-hoc signed when no Developer ID is available; updates or rebuilds can change the signing identity and require re-granting, which the permissions panel must surface. A future Developer ID signature can keep the same Helper bundle ID for stable grants.
 
+## Navigation rail and pages
+
+- The left edge is a fixed narrow icon rail with `Sessions`, `Agent`, and `Settings` (lucide icons, active state, tooltip, keyboard focus). Switching changes the main area and remembers the active tab (default `Sessions`); switching tabs keeps the chat view mounted so drafts, scroll position, and running state are preserved.
+- The update indicator moves from the header button to a notification dot on the rail's Settings icon. Hovering shows the existing update tooltip copy (`发现新版本` / `Update available`); clicking Settings opens the settings page. The header no longer renders an update button; automatic/manual release-check prompts are unchanged.
+- The header keeps connection status, error retry, and a dynamic title (current session title / `Agent` / `Settings`). In the Sessions tab its top-right button toggles the session drawer between `Pinned` and `Auto-hide`.
+- Sessions tab: chat stays in the main area; the session list becomes a right-side drawer. Auto-hide opens an overlay with slide/fade animation when the pointer enters a narrow right-edge hot zone (with a subtle hover handle), stays open while hovered, closes on pointer leave (short delay) or Escape, and supports resizing. Pinned turns it into a regular sidebar that occupies layout width instead of covering chat. Drawer mode/width persist; auto-hide is the default, legacy `sessionsOpen: true` migrates to pinned. The drawer's old Sessions/Settings tabs are removed.
+- Agent tab: shows all connectable agents from the Host with icon, name, and status; the active agent is highlighted. Clicking an agent reuses the existing `pickAgent` flow, including the running-task confirmation dialog, connecting progress/cancel, and scanning/empty/error states with rescan. First-run/unconnected onboarding remains on the Sessions tab.
+- Settings tab: the former settings panel becomes a standalone page. Theme and language use full-width horizontal segmented button groups; the system permissions panel and version info stay; Check update and Uninstall sit in one row.
+
 ## Restore checkpoint
 
 - Hovering a sent user message reveals a centered Restore Checkpoint row above the message bubble; it must also be visible when keyboard-focused.
