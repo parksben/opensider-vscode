@@ -66,7 +66,14 @@ func capabilitiesFromMessage(raw any) ([]sysperm.Capability, error) {
 	}
 }
 
-func (h *Host) maybeEnsurePermissions(update map[string]any) {
+func autoEnsureAllowed(runtime *acpRuntime) bool {
+	return runtime != nil && runtime.prompting && !runtime.binding
+}
+
+func (h *Host) maybeEnsurePermissions(update map[string]any, runtime *acpRuntime) {
+	if !autoEnsureAllowed(runtime) {
+		return
+	}
 	capabilities := sysperm.CapabilitiesForUpdate(update)
 	if len(capabilities) == 0 {
 		return
