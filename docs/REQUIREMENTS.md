@@ -22,3 +22,10 @@
 
 - When a fresh ACP session takes over a local transcript (regenerate, revise, fork, agent switch, or `session/load` fallback), the carried prior context must keep the most recent turns of the current task, not the oldest turns of the session.
 - Truncated context must fill from the newest message backwards. Oversized commands and tool labels must be capped so they cannot crowd out recent conversation, and the context must stay in the `User:` / `Assistant:` transcript shape used by recovery parsing.
+
+## Restore checkpoint
+
+- Hovering a sent user message reveals a centered Restore Checkpoint row above the message bubble; it must also be visible when keyboard-focused.
+- Clicking asks for confirmation. Confirming removes that user message and every later message from the local transcript, cancels any running turn in that session, clears its todos, queue, and pending cards, drops every old ACP binding for the session, rebuilds the prior context from the remaining messages, and starts a fresh ACP session with that context ready for the next prompt. The removed message is not resent automatically. Workspace files already changed by the agent are not reverted.
+- The first user message offers the same action: confirming clears the transcript, resets an automatic title, keeps a manually written title, and starts a fresh ACP session.
+- If the composer is empty, the removed user message's text and attachments are restored into it so it can be edited and resent; an existing draft is never overwritten.
