@@ -2,6 +2,12 @@
 
 [中文](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.zh-CN.md)
 
+## 0.4.0
+
+Redesigned the side panel with a right navigation rail, left session drawer, and dedicated Agent and Settings pages.
+Added native system-permission onboarding with a shared macOS Helper and prompt-driven Automation setup.
+Added agent-generated session titles, Restore Checkpoint history rollback, and transcript wrapping fixes.
+
 ## 0.3.20
 
 Rebuilt sessions now carry the newest conversation turns instead of the oldest ones, so long chats stay on the current task after regeneration, forks, or agent switches.

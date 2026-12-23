@@ -2,6 +2,12 @@
 
 [English](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.md)
 
+## 0.4.0
+
+侧栏布局重构：右侧导航栏、左侧会话抽屉，以及独立的 Agent 与设置页面。
+新增系统权限引导：共享 macOS Permission Helper，并支持通过系统提示完成自动化授权。
+新增 Agent 生成会话标题、恢复检查点回滚历史，以及会话消息换行溢出修复。
+
 ## 0.3.20
 
 重建会话时，前文改为保留最近的对话，长会话在重新生成、fork 或切换 Agent 后仍围绕当前任务继续，不再串回旧任务。
