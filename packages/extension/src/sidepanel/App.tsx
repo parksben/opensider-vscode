@@ -11,6 +11,8 @@ import type {
   HostStatusState,
   FsPickMode,
   SkillItem,
+  SystemPermission,
+  SystemPermissionsReport,
   TerminalState,
 } from "@shared";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -141,6 +143,8 @@ export function App() {
   const [sawAgents, setSawAgents] = useState(false);
   const [progress, setProgress] = useState<AgentProgress>();
   const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [systemPermissions, setSystemPermissions] = useState<SystemPermissionsReport>();
+  const [permissionsLoading, setPermissionsLoading] = useState(false);
   // Bumped on a resend/edit (a replay turn): truncating the tail shrinks the transcript,
   // and the panel releases its height reserve so no blank gap is left behind.
   const [replaySeq, setReplaySeq] = useState(0);
@@ -253,6 +257,8 @@ export function App() {
   // 已经发出去的「用户选中的模式」，避免 Host 推回的旧值把它反复重发。
   const appliedAgentModeRef = useRef("");
   const runningIdsRef = useRef<Set<string>>(new Set());
+  const permissionsRequestRef = useRef("");
+  const permissionsWatchdogRef = useRef(0);
   const titleJobsRef = useRef(new Map<string, TitleJob>());
   const titleRequestsRef = useRef(new Map<string, TitleRequest>());
   const titleTimersRef = useRef(new Map<string, number>());
@@ -649,6 +655,49 @@ export function App() {
     setSessions((current) => current.map((session) => (session.id === id ? updater(session) : session)));
   };
 
+  const finishPermissionsRequest = () => {
+    window.clearTimeout(permissionsWatchdogRef.current);
+    permissionsWatchdogRef.current = 0;
+    permissionsRequestRef.current = "";
+    setPermissionsLoading(false);
+  };
+
+  const requestPermissions = (kind: "status" | "open", capabilities?: SystemPermission[]) => {
+    if (statusRef.current !== "ready") {
+      setSystemPermissions({
+        platform: "",
+        rows: [],
+        error: t(localeRef.current, "permissionsUnavailable"),
+      });
+      setPermissionsLoading(false);
+      return;
+    }
+    const requestId = crypto.randomUUID();
+    permissionsRequestRef.current = requestId;
+    setPermissionsLoading(true);
+    window.clearTimeout(permissionsWatchdogRef.current);
+    permissionsWatchdogRef.current = window.setTimeout(() => {
+      if (permissionsRequestRef.current !== requestId) return;
+      permissionsRequestRef.current = "";
+      setPermissionsLoading(false);
+      setSystemPermissions((current) => current ?? {
+        platform: "",
+        rows: [],
+        error: t(localeRef.current, "permissionsUnavailable"),
+      });
+    }, 15_000);
+    const locale = localeRef.current;
+    if (kind === "status") {
+      sendRef.current({ type: "permissions.status", requestId, locale });
+    } else {
+      sendRef.current({ type: "permissions.open", requestId, locale, capabilities });
+    }
+  };
+
+  const refreshSystemPermissions = () => requestPermissions("status");
+  const openSystemPermissions = (capabilities?: SystemPermission[]) =>
+    requestPermissions("open", capabilities);
+
   const cancelTitleJob = (localId: string) => {
     const job = titleJobsRef.current.get(localId);
     if (!job) return;
@@ -940,6 +989,13 @@ export function App() {
 
   const handleHost = (msg: HostToExt) => {
     if (msg.type !== "update" && streamBatchRef.current.size) flushStreamBatch();
+    if (msg.type === "permissions.report") {
+      if (!msg.requestId || msg.requestId === permissionsRequestRef.current) {
+        finishPermissionsRequest();
+        setSystemPermissions(msg.report);
+      }
+      return;
+    }
     if (msg.type === "title.generated") {
       settleTitleRequest(msg.requestId, msg.title);
       return;
@@ -1041,6 +1097,7 @@ export function App() {
         bindRegistry.current.clear();
         pendingRegen.current.clear();
         resetPendingTitleJobs();
+        finishPermissionsRequest();
       }
       if (msg.state === "error" || msg.state === "missing") {
         pendingConnectRef.current = "";
@@ -1305,6 +1362,20 @@ export function App() {
     }
     if (
       msg.type === "host.unsupported" &&
+      (msg.command === "permissions.status" ||
+        msg.command === "permissions.open" ||
+        msg.requestId === permissionsRequestRef.current)
+    ) {
+      finishPermissionsRequest();
+      setSystemPermissions({
+        platform: "",
+        rows: [],
+        error: t(localeRef.current, "permissionsUnsupported"),
+      });
+      return;
+    }
+    if (
+      msg.type === "host.unsupported" &&
       (msg.command === "title.generate" || titleRequestsRef.current.has(msg.requestId))
     ) {
       settleTitleRequest(msg.requestId);
@@ -1531,6 +1602,7 @@ export function App() {
     window.clearTimeout(persistTimer.current);
     for (const timer of titleTimersRef.current.values()) window.clearTimeout(timer);
     titleTimersRef.current.clear();
+    window.clearTimeout(permissionsWatchdogRef.current);
   }, []);
 
   useEffect(() => {
@@ -2913,6 +2985,10 @@ export function App() {
           onRestore={restoreArchivedSession}
           onNewSession={newSession}
           onClose={() => setSessionsOpen(false)}
+          systemPermissions={systemPermissions}
+          permissionsLoading={permissionsLoading}
+          onRefreshPermissions={refreshSystemPermissions}
+          onOpenPermissions={openSystemPermissions}
           onLocale={(next) => {
             // Only an explicit pick writes the cache, so the default stays on VS Code's
             // display language until then.

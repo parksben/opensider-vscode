@@ -88,6 +88,8 @@ func (h *Host) adoptPinnedMode(modeID string) {
 // 仓库没人处理，UI 会一直停在旧值。
 func (h *Host) absorbSessionUpdate(update map[string]any, runtime *acpRuntime) {
 	switch str(update["sessionUpdate"]) {
+	case "tool_call", "tool_call_update":
+		h.maybeEnsurePermissions(update)
 	case "config_option_update":
 		h.absorbConfigUpdate(update)
 		h.refreshAgentModes(runtime)

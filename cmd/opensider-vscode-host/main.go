@@ -1,7 +1,25 @@
 package main
 
-import "opensidervscode/internal/host"
+import (
+	"os"
+	"path/filepath"
+
+	"opensidervscode/internal/host"
+	"opensidervscode/internal/sysperm"
+)
 
 func main() {
+	raw := os.Args[1:]
+	if len(raw) > 0 && raw[0] == "--permission-helper" {
+		sysperm.HelperMain(raw[1:])
+		return
+	}
+	if filepath.Base(os.Args[0]) == "opensider-permission-helper" && (len(raw) == 0 || raw[0] != "permissions") {
+		sysperm.HelperMain(raw)
+		return
+	}
+	if len(raw) > 0 && raw[0] == "permissions" {
+		os.Exit(sysperm.RunCLI(raw[1:]))
+	}
 	host.Run()
 }

@@ -233,7 +233,7 @@ const FORK_WRAP_PREFIX = /^\[Forked thread context[^\]]*\]\s*(?:\n\n)?/;
  * Ambient lines the host prepends. They are environment, never something the user
  * typed, and either may lead (window, then file) or sit under a fork wrapper.
  */
-const ENV_LINE_PREFIX = /^\[(?:Current window|Current file)\] [^\n]*(?:\n\n)?/;
+const ENV_LINE_PREFIX = /^\[(?:Current window|Current file|System permissions)\] [^\n]*(?:\n\n)?/;
 
 export function stripEnvPrompt(text: string): string {
   let next = text;

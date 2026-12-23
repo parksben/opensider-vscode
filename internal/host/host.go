@@ -24,6 +24,7 @@ import (
 	"opensidervscode/internal/release"
 	"opensidervscode/internal/sessioncfg"
 	"opensidervscode/internal/skills"
+	"opensidervscode/internal/sysperm"
 	"opensidervscode/internal/uistate"
 	"opensidervscode/internal/version"
 )
@@ -57,10 +58,13 @@ const interruptWait = 15 * time.Second
 var errConnectCancelled = errors.New("connect cancelled")
 
 type Host struct {
-	io             *native.IO
-	mu             sync.Mutex
-	bindMu         sync.Mutex
-	runtimes       []*acpRuntime
+	io       *native.IO
+	mu       sync.Mutex
+	bindMu   sync.Mutex
+	runtimes []*acpRuntime
+	// permTried records recently triggered capability onboarding to avoid reopening
+	// the helper on every streamed tool update. Protected by h.mu.
+	permTried      map[sysperm.Capability]time.Time
 	rpcClients     map[int]*acp.Client
 	catalog        models.Catalog
 	pendingModelID string
@@ -1106,6 +1110,12 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 		// Title generation uses a one-shot hidden ACP session and reports its own errors.
 		h.handleTitleGenerate(msg)
 		return nil
+	case "permissions.status":
+		h.handlePermissionsStatus(msg)
+		return nil
+	case "permissions.open":
+		h.handlePermissionsOpen(msg)
+		return nil
 	case "cancel":
 		sessionID := str(msg["sessionId"])
 		if sessionID == "" {
@@ -1350,7 +1360,8 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 	if skillPrefix != "" {
 		skillPrefix += "\n\n"
 	}
-	stop, err := runtime.client.Prompt(skillPrefix + windowBlock + currentFile + prefix + str(msg["text"]))
+	permissionHint := h.permissionPromptHint(str(msg["text"]))
+	stop, err := runtime.client.Prompt(skillPrefix + windowBlock + currentFile + prefix + permissionHint + str(msg["text"]))
 	interrupted, done := h.endPrompt(runtime)
 	if done != nil {
 		close(done)
