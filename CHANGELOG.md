@@ -2,6 +2,12 @@
 
 [中文](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.zh-CN.md)
 
+## 0.4.3
+
+Added an interactive conversation navigator and unified overlay scrollbars across the panel.
+Refined Settings permission controls with solid actions, ripple feedback, loading states, and more reliable macOS Automation authorization.
+Kept skill filtering inline in the composer and refined header navigation with a borderless sidebar toggle.
+
 ## 0.4.2
 
 Fixed macOS permission status so Screen Recording and Accessibility show as granted after re-authorization.

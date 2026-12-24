@@ -2,6 +2,12 @@
 
 [English](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.md)
 
+## 0.4.3
+
+新增可交互的会话消息导航条，并在面板内统一使用自定义浮层滚动条。
+优化设置页权限控件：纯色按钮、点击涟漪与加载态，并提升 macOS 自动化授权的可靠性。
+支持在输入框内直接输入 `/` 筛选 skill，并将顶栏侧栏切换改为无边框纯 icon 按钮。
+
 ## 0.4.2
 
 修复 macOS 权限状态识别：屏幕录制与辅助功能重新授权后会正确显示为已授权。
