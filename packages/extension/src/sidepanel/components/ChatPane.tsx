@@ -63,6 +63,7 @@ import { ActiveFileChip, pathLeaf } from "./ActiveFileChip";
 import { QueuedMessageList } from "./QueuedMessageList";
 import { RippleButton } from "./RippleButton";
 import { TextFold } from "./TextFold";
+import { OverlayScrollbar } from "./OverlayScrollbar";
 import { ThreadNav } from "./ThreadNav";
 import { FilesChanged } from "./FilesChanged";
 import { TodoList } from "./TodoList";
@@ -870,7 +871,7 @@ export function ChatPane({
         ) : (
           <div
             ref={listRef}
-            className="cs-thread flex min-h-0 min-w-0 max-w-full flex-1 flex-col-reverse overflow-x-hidden overflow-y-auto px-6"
+            className="cs-thread flex min-h-0 min-w-0 max-w-full flex-1 flex-col-reverse overflow-x-hidden overflow-y-auto pl-6 pr-8"
           >
             <div aria-hidden className="min-h-0 flex-1" />
             <div data-thread-body="" className="min-w-0 max-w-full shrink-0 py-3">
@@ -909,7 +910,10 @@ export function ChatPane({
           </div>
         )}
         {messages.length > 0 ? (
-          <ThreadNav locale={locale} sessionId={sessionId} messages={messages} threadRef={listRef} />
+          <>
+            <OverlayScrollbar scrollerRef={listRef} reversed />
+            <ThreadNav locale={locale} sessionId={sessionId} messages={messages} threadRef={listRef} />
+          </>
         ) : null}
       </div>
       <div className="sticky bottom-0 bg-gradient-to-t from-[var(--ink)] via-[var(--ink)] to-transparent px-6 pb-3 pt-2">
