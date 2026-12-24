@@ -278,13 +278,15 @@ export type ExtToHost =
       providerId: string;
       policy?: AgentPolicy;
       modeId?: string;
-      /** The panel's remembered config-option values for this agent (configId → value). */
+      /** Legacy flat remembered values (configId → value); sent by older panels. */
       optionValues?: Record<string, string>;
+      /** Remembered config-option values per model (modelId → configId → value). */
+      optionValuesByModel?: Record<string, Record<string, string>>;
     }
   | { type: "agent.cancelConnect" }
   | { type: "agent.setPolicy"; policy: AgentPolicy }
   | { type: "agent.setMode"; modeId: string; sessionId?: string }
-  | { type: "agent.setOption"; configId: string; value: string; sessionId?: string }
+  | { type: "agent.setOption"; configId: string; value: string; sessionId?: string; modelId?: string }
   | {
       type: "prompt";
       text: string;
@@ -438,7 +440,7 @@ export type HostToExt =
       /** False when there is nothing to switch (fewer than two modes advertised). */
       available: boolean;
     }
-  | { type: "agentOptions"; options: AgentOption[] }
+  | { type: "agentOptions"; modelId?: string; options: AgentOption[] }
   | { type: "skills"; items: SkillItem[] }
   | { type: "title.generated"; requestId: string; title?: string; error?: string }
   | { type: "permissions.report"; requestId?: string; report: SystemPermissionsReport }

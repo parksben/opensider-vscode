@@ -7,6 +7,7 @@ import type { QueuedMessage } from "./queued-message";
 import { isBenignStreamCloseText, stripBenignStreamClose } from "./stream-close";
 import { stampToolParts } from "./tool-label";
 import { detectBrowserTheme, isThemePreference, readCachedTheme, type ThemePreference } from "./theme";
+import { normalizeOptionMemory, type AgentOptionMemory } from "./agent-option-memory";
 import { isPlaceholderTitle } from "./title";
 import { readStateCache, writeStateCache } from "./state-cache";
 
@@ -158,8 +159,10 @@ export type PersistedState = {
   agentMode?: AgentMode;
   /** 用户显式选过的 Agent 模式，按 provider 分开记：模式集合是每家自己的。 */
   agentModeByProvider?: Record<string, string>;
-  /** 用户显式选过的会话配置项值（推理档位、模型开关…），按 provider → configId 分开记。 */
+  /** 旧版按 provider → configId 记的配置项值；读取时迁移到当前选中模型下。 */
   agentOptionByProvider?: Record<string, Record<string, string>>;
+  /** 用户显式选过的会话配置项值，按 provider → model → configId 记（不同模型互不影响）。 */
+  agentOptionByModel?: AgentOptionMemory;
   selectedProviderId?: string;
   onboardingCompleted?: boolean;
   activeTab?: MainTab;
@@ -405,7 +408,7 @@ export type LoadedState = {
   selectedModelByProvider: Record<string, string>;
   agentMode: AgentMode;
   agentModeByProvider: Record<string, string>;
-  agentOptionByProvider: Record<string, Record<string, string>>;
+  agentOptionByModel: AgentOptionMemory;
   selectedProviderId: string;
   onboardingCompleted: boolean;
   activeTab: MainTab;
@@ -438,7 +441,7 @@ function emptyLoaded(savedAt?: string): LoadedState {
     selectedModelByProvider: {},
     agentMode: "ask",
     agentModeByProvider: {},
-    agentOptionByProvider: {},
+    agentOptionByModel: {},
     selectedProviderId: "",
     onboardingCompleted: false,
     activeTab: "sessions",
@@ -499,7 +502,11 @@ export function fromPersisted(data: PersistedState | undefined | null): LoadedSt
     : (sessions[0]?.id ?? "");
   const selectedModelByProvider = data.selectedModelByProvider ?? {};
   const agentModeByProvider = data.agentModeByProvider ?? {};
-  const agentOptionByProvider = data.agentOptionByProvider ?? {};
+  const agentOptionByModel = normalizeOptionMemory({
+    byModel: data.agentOptionByModel,
+    legacyByProvider: data.agentOptionByProvider,
+    selectedModelByProvider,
+  });
   const selectedModelId =
     (selectedProviderId && selectedModelByProvider[selectedProviderId]) || data.selectedModelId || "";
   return {
@@ -511,7 +518,7 @@ export function fromPersisted(data: PersistedState | undefined | null): LoadedSt
     selectedModelByProvider,
     agentMode: isAgentMode(data.agentMode) ? data.agentMode : "ask",
     agentModeByProvider,
-    agentOptionByProvider,
+    agentOptionByModel,
     selectedProviderId,
     onboardingCompleted,
     activeTab: isMainTab(data.activeTab) ? data.activeTab : "sessions",
@@ -541,7 +548,7 @@ export function toPersistedState(state: {
   selectedModelByProvider: Record<string, string>;
   agentMode: AgentMode;
   agentModeByProvider: Record<string, string>;
-  agentOptionByProvider: Record<string, Record<string, string>>;
+  agentOptionByModel: AgentOptionMemory;
   selectedProviderId: string;
   onboardingCompleted: boolean;
   activeTab: MainTab;
@@ -562,7 +569,7 @@ export function toPersistedState(state: {
     selectedModelByProvider: state.selectedModelByProvider,
     agentMode: state.agentMode,
     agentModeByProvider: Object.keys(state.agentModeByProvider).length ? state.agentModeByProvider : undefined,
-    agentOptionByProvider: Object.keys(state.agentOptionByProvider).length ? state.agentOptionByProvider : undefined,
+    agentOptionByModel: Object.keys(state.agentOptionByModel).length ? state.agentOptionByModel : undefined,
     selectedProviderId: state.selectedProviderId || undefined,
     onboardingCompleted: state.onboardingCompleted || undefined,
     activeTab: state.activeTab,

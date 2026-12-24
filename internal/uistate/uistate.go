@@ -45,8 +45,9 @@ const tombstoneTTL = 30 * 24 * time.Hour
 //   - selectedProviderId / selectedModelId / selectedModelByProvider: which CLI is
 //     installed and which model the user likes. A property of the machine and of taste,
 //     not of the code being edited.
-//   - agentModeByProvider / agentOptionByProvider: the agent's own advertised mode
-//     (plan/build/…) and reasoning-effort switches. Working style, so it travels.
+//   - agentModeByProvider / agentOptionByModel: the agent's own advertised mode
+//     (plan/build/…) and per-model reasoning-effort switches. Working style, so it travels.
+//     agentOptionByProvider remains accepted as the legacy flat shape for migration.
 //
 // agentMode — the *permission* policy (ask / workspace edits / auto / unattended) — is
 // deliberately absent, and therefore per-workspace. It is the one setting with real
@@ -63,6 +64,7 @@ var globalKeys = []string{
 	"selectedModelId",
 	"selectedModelByProvider",
 	"agentModeByProvider",
+	"agentOptionByModel",
 	"agentOptionByProvider",
 }
 
@@ -72,6 +74,7 @@ var globalKeys = []string{
 var mergeableMaps = map[string]bool{
 	"selectedModelByProvider": true,
 	"agentModeByProvider":     true,
+	"agentOptionByModel":      true,
 	"agentOptionByProvider":   true,
 }
 
