@@ -2,6 +2,11 @@
 
 [中文](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.zh-CN.md)
 
+## 0.4.4
+
+Closed the skill picker as soon as the `/` query contains whitespace, so spaces no longer get captured by the menu.
+Remembered reasoning effort and other agent options per model, restoring the user's choice after model switches, session reloads, and turn resets.
+
 ## 0.4.3
 
 Added an interactive conversation navigator and unified overlay scrollbars across the panel.

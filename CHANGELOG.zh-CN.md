@@ -2,6 +2,11 @@
 
 [English](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.md)
 
+## 0.4.4
+
+在 `/` 查询内容包含空白字符时立即收起 skill 弹层，空格不再被弹层捕获。
+按模型分别记住推理档位等 Agent 配置项，切换模型、重载会话或引擎重置档位后自动恢复用户选择。
+
 ## 0.4.3
 
 新增可交互的会话消息导航条，并在面板内统一使用自定义浮层滚动条。
