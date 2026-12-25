@@ -31,6 +31,7 @@ import type { ChatMessage, PermissionRequest, PlanPrompt, QuestionPrompt, TodoIt
 import { AgentSetup } from "./components/AgentSetup";
 import { ChatPane } from "./components/ChatPane";
 import { CronListPage, QuickListPage } from "./components/AutomationPages";
+import { AutomationModal, type AutomationDialogState, type AutomationMeta, type AutomationRequester } from "./components/AutomationModal";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { AgentPage } from "./components/AgentPage";
 import { Header } from "./components/Header";
@@ -154,6 +155,9 @@ export function App() {
   const [progress, setProgress] = useState<AgentProgress>();
   const [activeTab, setActiveTab] = useState<MainTab>("sessions");
   const [automation, setAutomation] = useState<AutomationState>({ crons: [], quicks: [] });
+  const [automationMeta, setAutomationMeta] = useState<AutomationMeta>({});
+  const [automationDialog, setAutomationDialog] = useState<AutomationDialogState | null>(null);
+  const automationPendingRef = useRef(new Map<string, (msg: HostToExt) => void>());
   const [drawerPinned, setDrawerPinned] = useState(false);
   const [drawerOverlayOpen, setDrawerOverlayOpen] = useState(false);
   const [systemPermissions, setSystemPermissions] = useState<SystemPermissionsReport>();
@@ -206,6 +210,20 @@ export function App() {
   const [plans, setPlans] = useState<Record<string, PlanPrompt>>({});
 
   const sendRef = useRef<(msg: ExtToHost) => void>(() => undefined);
+  const requestAutomation = useCallback<AutomationRequester>((msg) => {
+    return new Promise((resolve, reject) => {
+      const requestId = crypto.randomUUID();
+      const timer = window.setTimeout(() => {
+        automationPendingRef.current.delete(requestId);
+        reject(new Error("timed out"));
+      }, 15_000);
+      automationPendingRef.current.set(requestId, (reply) => {
+        window.clearTimeout(timer);
+        resolve(reply);
+      });
+      sendRef.current({ ...msg, requestId } as ExtToHost);
+    });
+  }, []);
   const reconnectRef = useRef<() => void>(() => undefined);
   const statusRef = useRef(status);
   const selectedIdRef = useRef(selectedId);
@@ -1082,6 +1100,14 @@ export function App() {
     streamBatchTimerRef.current = window.setTimeout(flushStreamBatch, 100);
   };
 
+  const settleAutomationRequest = (requestId: string | undefined, msg: HostToExt) => {
+    if (!requestId) return;
+    const settle = automationPendingRef.current.get(requestId);
+    if (!settle) return;
+    automationPendingRef.current.delete(requestId);
+    settle(msg);
+  };
+
   const handleHost = (msg: HostToExt) => {
     if (msg.type !== "update" && streamBatchRef.current.size) flushStreamBatch();
     if (msg.type === "permissions.report") {
@@ -1100,7 +1126,19 @@ export function App() {
       return;
     }
     if (msg.type === "automation.state") {
+      settleAutomationRequest(msg.requestId, msg);
       setAutomation({ crons: msg.crons ?? [], quicks: msg.quicks ?? [] });
+      setAutomationMeta({
+        agents: msg.agents,
+        models: msg.models,
+        currentProviderId: msg.currentProviderId,
+        defaults: msg.defaults,
+        workspace: msg.workspace,
+      });
+      return;
+    }
+    if (msg.type === "automation.run") {
+      settleAutomationRequest(msg.requestId, msg);
       return;
     }
     if (msg.type === "agents") {
@@ -3135,6 +3173,8 @@ export function App() {
                 crons={automation.crons}
                 hostReady={status === "ready" || status === "idle"}
                 onToggle={(id, enabled) => sendRef.current({ type: "automation.cron.setEnabled", id, enabled })}
+                onNew={() => setAutomationDialog({ kind: "cron", view: "form" })}
+                onOpen={(id) => setAutomationDialog({ kind: "cron", view: "runs", id })}
               />
             </div>
           ) : null}
@@ -3145,6 +3185,8 @@ export function App() {
                 quicks={automation.quicks}
                 hostReady={status === "ready" || status === "idle"}
                 onToggle={(id, enabled) => sendRef.current({ type: "automation.quick.setEnabled", id, enabled })}
+                onNew={() => setAutomationDialog({ kind: "quick", view: "form" })}
+                onOpen={(id) => setAutomationDialog({ kind: "quick", view: "form", id })}
               />
             </div>
           ) : null}
@@ -3234,6 +3276,15 @@ export function App() {
       {uninstallOpen ? (
         <UninstallDialog locale={locale} onClose={() => setUninstallOpen(false)} />
       ) : null}
+      <AutomationModal
+        locale={locale}
+        automation={automation}
+        meta={automationMeta}
+        dialog={automationDialog}
+        onDialog={setAutomationDialog}
+        onClose={() => setAutomationDialog(null)}
+        request={requestAutomation}
+      />
     </div>
   );
 }

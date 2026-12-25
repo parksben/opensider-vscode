@@ -31,8 +31,7 @@ type WebviewMessage =
   | { type: "peer.probe"; requestId: string; target?: "browser" }
   | { type: "terminal.show"; terminalId: string }
   | { type: "output.open"; id: string; command: string; output: string }
-  | { type: "selection.dismiss"; key: string }
-  | { type: "automation.openDetail"; kind: string; id?: string; mode?: string };
+  | { type: "selection.dismiss"; key: string };
 
 const VIEW_ID = "opensider-vscode.chat";
 
@@ -63,14 +62,8 @@ function safeUploadRel(value: string): string {
   return path.join(...parts);
 }
 
-function panelHtml(
-  webview: vscode.Webview,
-  extensionPath: string,
-  version: string,
-  entry: "panel" | "detail" = "panel",
-  detailRoute?: { kind: string; id?: string; mode?: string },
-): string {
-  const dist = path.join(extensionPath, "dist", entry);
+function panelHtml(webview: vscode.Webview, extensionPath: string, version: string): string {
+  const dist = path.join(extensionPath, "dist", "panel");
   let html = readFileSync(path.join(dist, "index.html"), "utf8");
   const nonce = Math.random().toString(36).slice(2);
   // The panel's localStorage cache is shared by every window of this extension, so it
@@ -82,7 +75,6 @@ function panelHtml(
   // VS Code's display language (defaults to the OS language). The panel uses it as the
   // first-run default, so a Chinese VS Code opens in 简体中文 instead of always English.
   const language = JSON.stringify(vscode.env.language).replace(/</g, "\\u003c");
-  const route = detailRoute ? JSON.stringify(detailRoute).replace(/</g, "\\u003c") : "";
   html = html.replace(/(src|href)="([^"]+)"/g, (full, attr: string, url: string) => {
     if (/^(https?:|data:)/.test(url)) return full;
     const file = path.join(dist, url.replace(/^\.\//, ""));
@@ -99,7 +91,7 @@ function panelHtml(
   return html.replace(
     "</head>",
     `<meta http-equiv="Content-Security-Policy" content="${csp}">\n` +
-      `<script nonce="${nonce}">window.__opensiderWorkspace=${boot};window.__opensiderExtensionVersion=${extensionVersion};window.__opensiderLanguage=${language};${route ? `window.__opensiderDetailRoute=${route};` : ""}</script>\n</head>`,
+      `<script nonce="${nonce}">window.__opensiderWorkspace=${boot};window.__opensiderExtensionVersion=${extensionVersion};window.__opensiderLanguage=${language};</script>\n</head>`,
   );
 }
 
@@ -148,15 +140,9 @@ function prepareStableHost(extensionPath: string): string {
 class ChatViewProvider implements vscode.WebviewViewProvider {
   private view: vscode.WebviewView | undefined;
   private host = new HostProcess({
-    onMessage: (message) => {
-      this.post({ type: "host", message });
-      if (String(message.type ?? "").startsWith("automation.")) this.postDetail({ type: "host", message });
-    },
+    onMessage: (message) => this.post({ type: "host", message }),
     onExit: (error) => this.post({ type: "host", message: { type: "status", state: "error", error } }),
   });
-  private detailPanel: vscode.WebviewPanel | undefined;
-  private detailReady = false;
-  private detailQueue: unknown[] = [];
   private dismissedKey = "";
   /**
    * Last active-file report actually sent. Cursor movement fires constantly, and most
@@ -242,10 +228,6 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   private onWebview(message: WebviewMessage): void {
-    if (message.type === "automation.openDetail") {
-      this.openAutomationDetail(message.kind, message.id, message.mode);
-      return;
-    }
     if (message.type === "ready") {
       this.webReady = true;
       const queued = this.queue;
@@ -328,66 +310,6 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
         },
       );
     }
-  }
-
-  private openAutomationDetail(kind: string, id?: string, mode?: string): void {
-    const normalizedKind = kind === "quick" ? "quick" : "cron";
-    const title = normalizedKind === "quick" ? "OpenSider · Quick command" : "OpenSider · Scheduled task";
-    const route = { kind: normalizedKind, id, mode };
-    const version = String(this.context.extension.packageJSON.version ?? "");
-    if (this.detailPanel) {
-      this.detailReady = false;
-      this.detailQueue = [];
-      this.detailPanel.title = title;
-      this.detailPanel.webview.html = panelHtml(
-        this.detailPanel.webview,
-        this.context.extensionPath,
-        version,
-        "detail",
-        route,
-      );
-      this.detailPanel.reveal(undefined, false);
-      return;
-    }
-    const panel = vscode.window.createWebviewPanel("opensider-vscode.automation", title, vscode.ViewColumn.Active, {
-      enableScripts: true,
-      retainContextWhenHidden: true,
-      localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, "dist")],
-    });
-    this.detailPanel = panel;
-    panel.onDidDispose(() => {
-      if (this.detailPanel === panel) {
-        this.detailPanel = undefined;
-        this.detailReady = false;
-        this.detailQueue = [];
-      }
-    });
-    panel.webview.onDidReceiveMessage((message: WebviewMessage) => this.onDetailWebview(message));
-    panel.webview.html = panelHtml(panel.webview, this.context.extensionPath, version, "detail", route);
-  }
-
-  private onDetailWebview(message: WebviewMessage): void {
-    if (message.type === "ready") {
-      this.detailReady = true;
-      const queued = this.detailQueue;
-      this.detailQueue = [];
-      for (const item of queued) this.postDetail(item);
-      return;
-    }
-    if (message.type === "host") {
-      this.host.send(message.message);
-    }
-  }
-
-  private postDetail(message: unknown): void {
-    if (!this.detailPanel) return;
-    if (!this.detailReady) {
-      this.detailQueue.push(message);
-      return;
-    }
-    void this.detailPanel.webview.postMessage(message).then(undefined, (error: unknown) => {
-      console.warn("opensider-vscode: detail postMessage failed", error);
-    });
   }
 
   /**
@@ -641,7 +563,6 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
 
   dispose(): void {
     this.activeFilePush.dispose();
-    this.detailPanel?.dispose();
     this.host.stop();
     this.terminals.dispose();
     this.outputs.dispose();

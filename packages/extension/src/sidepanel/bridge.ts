@@ -137,7 +137,7 @@ export function openChangeDiff(file: {
   });
 }
 
-export function connectSidebar(onMessage: Listener, _portName?: string): {
+export function connectSidebar(onMessage: Listener): {
   send: (msg: ExtToHost) => void;
   reconnect: () => void;
   disconnect: () => void;
