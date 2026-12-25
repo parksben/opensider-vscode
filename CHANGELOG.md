@@ -4,7 +4,7 @@
 
 ## 0.4.9
 
-Fixed the Agent page overflowing in narrow side panels and improved macOS system permissions on older macOS releases. macOS builds now target macOS 13.0, stale permission records are cleared after upgrading so Accessibility grants take effect, and the permission guide uses a normal window level with a single-instance guard.
+Fixed the Agent page overflowing in narrow side panels, improved macOS system permissions on older macOS releases, and fixed the composer agent switcher menu not opening. macOS builds now target macOS 13.0, stale permission records are cleared after upgrading so Accessibility grants take effect, and the permission guide uses a normal window level with a single-instance guard.
 
 ## 0.4.8
 
