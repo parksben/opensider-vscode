@@ -1,5 +1,5 @@
 import type { AttachmentKind } from "@shared";
-import { File, Folder, Image, Wand2 } from "lucide-react";
+import { File, Folder, Image, Wand2, Zap } from "lucide-react";
 import { mentionLabel, mentionTitle, parseMentionSegments, type MentionChip as Mention } from "../mentions";
 
 export function kindIcon(kind: AttachmentKind) {
@@ -10,6 +10,7 @@ export function kindIcon(kind: AttachmentKind) {
 
 export function MentionIcon({ mention }: { mention: Mention }) {
   if (mention.kind === "skill") return <Wand2 size={12} className="shrink-0 opacity-80" />;
+  if (mention.kind === "quick") return <Zap size={12} className="shrink-0 opacity-80" />;
   if (mention.kind === "tab") return <File size={12} className="shrink-0 opacity-80" />;
   const Icon = kindIcon(mention.fileKind);
   return <Icon size={12} className="shrink-0 opacity-80" />;

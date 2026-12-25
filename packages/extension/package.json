@@ -101,8 +101,8 @@
     }
   },
   "scripts": {
-    "build": "node esbuild.mjs && vite build --config vite.webview.config.ts",
-    "vscode:prepublish": "node esbuild.mjs && vite build --config vite.webview.config.ts"
+    "build": "node esbuild.mjs && vite build --config vite.webview.config.ts && vite build --config vite.detail.config.ts",
+    "vscode:prepublish": "node esbuild.mjs && vite build --config vite.webview.config.ts && vite build --config vite.detail.config.ts"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.12",

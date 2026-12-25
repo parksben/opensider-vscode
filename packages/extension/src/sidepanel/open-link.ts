@@ -13,3 +13,7 @@ export function openAgentLink(href: string): void {
   if (!target) return;
   postExtension({ type: "openExternal", url: target });
 }
+
+export function openAutomationDetail(kind: "cron" | "quick", id?: string, mode?: "new"): void {
+  postExtension({ type: "automation.openDetail", kind, id, mode });
+}
