@@ -65,6 +65,7 @@ jobs:
       - name: Build host
         env:
           CGO_ENABLED: "0"
+          MACOSX_DEPLOYMENT_TARGET: "13.0"
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
         run: |
