@@ -133,6 +133,7 @@ func (h *Host) main() {
 	h.setHostState("starting", "")
 	go h.scanAndIdle()
 	go h.pollRelease()
+	go h.initAutomation()
 }
 
 // pollRelease asks GitHub every half hour. The panel's own load sends
@@ -238,6 +239,7 @@ func (h *Host) sendModels() {
 		models = []protocol.AgentModel{}
 	}
 	h.send(map[string]any{"type": "models", "models": models, "currentId": current})
+	h.persistAutomationSelection()
 }
 
 func (h *Host) setHostState(state, errText string) {
@@ -974,6 +976,33 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 	case "session.restore":
 		h.restoreSessionBody(str(msg["requestId"]), str(msg["id"]))
 		return nil
+	case "automation.list":
+		h.handleAutomationList(msg)
+		return nil
+	case "automation.cron.save":
+		h.handleAutomationCronSave(msg)
+		return nil
+	case "automation.cron.delete":
+		h.handleAutomationCronDelete(msg)
+		return nil
+	case "automation.cron.setEnabled":
+		h.handleAutomationCronSetEnabled(msg)
+		return nil
+	case "automation.cron.run":
+		h.handleAutomationCronRun(msg)
+		return nil
+	case "automation.run.get":
+		h.handleAutomationRunGet(msg)
+		return nil
+	case "automation.quick.save":
+		h.handleAutomationQuickSave(msg)
+		return nil
+	case "automation.quick.delete":
+		h.handleAutomationQuickDelete(msg)
+		return nil
+	case "automation.quick.setEnabled":
+		h.handleAutomationQuickSetEnabled(msg)
+		return nil
 	case "workspace.set":
 		return h.setWorkspace(str(msg["cwd"]), str(msg["key"]), str(msg["name"]))
 	case "window.set":
@@ -1385,7 +1414,7 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 		skillPrefix += "\n\n"
 	}
 	permissionHint := h.permissionPromptHint()
-	stop, err := runtime.client.Prompt(skillPrefix + windowBlock + currentFile + prefix + permissionHint + str(msg["text"]))
+	stop, err := runtime.client.Prompt(skillPrefix + automationPromptPreamble() + windowBlock + currentFile + prefix + permissionHint + str(msg["text"]))
 	interrupted, done := h.endPrompt(runtime)
 	if done != nil {
 		close(done)

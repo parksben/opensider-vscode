@@ -355,6 +355,15 @@ export type ExtToHost =
       outcome: { outcome: "selected"; optionId: string } | { outcome: "cancelled" };
     }
   | { type: "cursor.reply"; id: number; result: unknown }
+  | { type: "automation.list"; requestId?: string }
+  | { type: "automation.cron.save"; requestId?: string; job: AutomationCronJobInput }
+  | { type: "automation.cron.delete"; requestId?: string; id: string }
+  | { type: "automation.cron.setEnabled"; requestId?: string; id: string; enabled: boolean }
+  | { type: "automation.cron.run"; requestId?: string; id: string }
+  | { type: "automation.run.get"; requestId: string; jobId: string; runId: string }
+  | { type: "automation.quick.save"; requestId?: string; item: AutomationQuickInput }
+  | { type: "automation.quick.delete"; requestId?: string; id: string }
+  | { type: "automation.quick.setEnabled"; requestId?: string; id: string; enabled: boolean }
   | { type: "ui.state.set"; state: Record<string, unknown> }
   | { type: "ui.state.set"; index: number; total: number; data: string };
 
@@ -381,6 +390,107 @@ export type SystemPermissionsReport = {
   note?: string;
   opened?: boolean;
   error?: string;
+};
+
+
+export type AutomationScheduleKind = "cron" | "once";
+
+export type AutomationRunSummary = {
+  id: string;
+  at: number;
+  startedAt?: number;
+  finishedAt?: number;
+  trigger?: string;
+  running?: boolean;
+  ok?: boolean;
+  skipped?: boolean;
+  error?: string;
+  durationMs?: number;
+  finalText?: string;
+};
+
+export type AutomationCronJob = {
+  id: string;
+  name: string;
+  prompt: string;
+  scheduleKind: AutomationScheduleKind;
+  cron?: string;
+  runAt?: number;
+  enabled: boolean;
+  providerId: string;
+  modelId?: string;
+  workspace?: string;
+  createdAt?: number;
+  updatedAt?: number;
+  runCount?: number;
+  lastRunAt?: number;
+  lastRunStatus?: string;
+  lastError?: string;
+  nextRunAt?: number;
+  runs?: AutomationRunSummary[];
+};
+
+export type AutomationCronJobInput = {
+  id?: string;
+  name: string;
+  prompt: string;
+  scheduleKind: AutomationScheduleKind;
+  cron?: string;
+  runAt?: number;
+  enabled: boolean;
+  providerId: string;
+  modelId?: string;
+  workspace?: string;
+};
+
+export type AutomationQuickCommand = {
+  id: string;
+  name: string;
+  content: string;
+  enabled: boolean;
+  createdAt?: number;
+  updatedAt?: number;
+};
+
+export type AutomationQuickInput = {
+  id?: string;
+  name: string;
+  content: string;
+  enabled: boolean;
+};
+
+export type AutomationState = {
+  crons: AutomationCronJob[];
+  quicks: AutomationQuickCommand[];
+};
+
+export type AutomationRunEvent = {
+  kind: "text" | "tool" | "status" | "error" | string;
+  at?: number;
+  text?: string;
+  title?: string;
+  status?: string;
+  toolCallId?: string;
+  toolName?: string;
+  detail?: string;
+};
+
+export type AutomationRunRecord = {
+  id: string;
+  jobId: string;
+  jobName?: string;
+  prompt?: string;
+  trigger?: string;
+  at: number;
+  startedAt?: number;
+  finishedAt?: number;
+  running?: boolean;
+  ok?: boolean;
+  skipped?: boolean;
+  error?: string;
+  durationMs?: number;
+  finalText?: string;
+  events: AutomationRunEvent[];
 };
 
 export type HostStatusState = "starting" | "idle" | "connecting" | "ready" | "error" | "missing";
@@ -442,6 +552,27 @@ export type HostToExt =
     }
   | { type: "agentOptions"; modelId?: string; options: AgentOption[] }
   | { type: "skills"; items: SkillItem[] }
+  | {
+      type: "automation.state";
+      requestId?: string;
+      crons: AutomationCronJob[];
+      quicks: AutomationQuickCommand[];
+      agents?: AgentInfo[];
+      models?: AgentModel[];
+      currentProviderId?: string;
+      defaults?: { providerId?: string; modelId?: string };
+      workspace?: string;
+      error?: string;
+      savedId?: string;
+    }
+  | {
+      type: "automation.run";
+      requestId: string;
+      jobId: string;
+      runId: string;
+      run?: AutomationRunRecord;
+      error?: string;
+    }
   | { type: "title.generated"; requestId: string; title?: string; error?: string }
   | { type: "permissions.report"; requestId?: string; report: SystemPermissionsReport }
   | { type: "fs.picked"; requestId: string; items: AttachmentItem[]; cancelled?: boolean; error?: string }
