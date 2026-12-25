@@ -2,6 +2,10 @@
 
 [English](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.md)
 
+## 0.4.7
+
+去掉顶部标题栏的底边分隔线；加强会话滚动区上下边沿的 36px 缓动渐变遮罩，顶边色相对齐标题栏背景、底边色相对齐会话消息区背景。
+
 ## 0.4.6
 
 将会话抽屉动效改为 300ms ease-out 平稳滑出，去掉弹性回弹，展开过程中左边缘始终贴合视口左侧不留空隙。

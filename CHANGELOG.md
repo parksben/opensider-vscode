@@ -2,6 +2,10 @@
 
 [中文](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.zh-CN.md)
 
+## 0.4.7
+
+Removed the header's bottom divider and strengthened the transcript scroll masks with a 36px eased gradient, matching the header background for the top edge and the conversation background for the bottom edge.
+
 ## 0.4.6
 
 Replaced the drawer's spring-damped motion with a clean 300ms ease-out slide, keeping the left edge flush with the viewport with no gap during transitions.
