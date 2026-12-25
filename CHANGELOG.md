@@ -2,6 +2,10 @@
 
 [中文](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.zh-CN.md)
 
+## 0.5.0
+
+Adds OS-level scheduled tasks with an independent persistent context, and # quick commands with a caret-anchored picker and composer chips. Scheduled tasks and quick commands are managed from compact sidebar modals with final-result-only run history, and one-time task completion, form styling and quick-command interactions were fixed.
+
 ## 0.4.9
 
 Fixed the Agent page overflowing in narrow side panels, improved macOS system permissions on older macOS releases, and fixed the composer agent switcher menu not opening. macOS builds now target macOS 13.0, stale permission records are cleared after upgrading so Accessibility grants take effect, and the permission guide uses a normal window level with a single-instance guard.
