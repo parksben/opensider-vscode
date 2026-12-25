@@ -20,6 +20,25 @@ Build the six target-specific VSIX files locally; each package must contain the 
 
 The tag-triggered GitHub Actions workflow is not the release path. Disable `release.yml` before pushing the tag, publish the locally built assets with `gh release create`, then re-enable the workflow.
 
+Darwin host binaries need cgo for the permission Helper and must pin the deployment target to macOS 13.0 (matching the Helper `LSMinimumSystemVersion`); without `MACOSX_DEPLOYMENT_TARGET` a newer build machine's SDK produces a binary that LaunchServices rejects on older macOS with `-10825`:
+
+```sh
+tag=v0.4.9
+ldflags="-X opensidervscode/internal/version.Version=$tag"
+# darwin arm64 / x64 (CGO_ENABLED=1, deployment target 13.0)
+GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=13.0 \
+  go build -ldflags "$ldflags" -o packages/extension/bin/opensider-vscode-host ./cmd/opensider-vscode-host
+GOOS=darwin GOARCH=amd64 CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=13.0 CC="clang -arch x86_64" \
+  go build -ldflags "$ldflags" -o packages/extension/bin/opensider-vscode-host ./cmd/opensider-vscode-host
+otool -l packages/extension/bin/opensider-vscode-host | grep -A3 LC_BUILD_VERSION  # minos must be <= 13.0
+# linux x64/arm64 and windows x64/arm64 build with CGO_ENABLED=0 into the same bin path
+# For each target, remove other files in packages/extension/bin first, then run:
+(cd packages/extension && npx vsce package --allow-missing-repository --target <target> --out ../../dist-release/opensider-vscode-<target>.vsix)
+cd dist-release && shasum -a 256 opensider-vscode-*.vsix > SHA256SUMS
+```
+
+If the darwin build prints "object file ... was built for newer 'macOS' version" warnings, clear the build cache (`go clean -cache`) and rebuild so cgo objects are generated with the 13.0 target. Each VSIX must contain only the matching target host binary under `extension/bin/`.
+
 ## README screenshots
 
 The screenshots are the real side panel, not mockups. From `packages/extension`, start Vite and open `src/sidepanel/shots.html?scene=setup`, `agents`, `chat`, `composer`, `queue`, or `continue`, with `&lang=en` or `&lang=zh`. Capture at 1120×700 @2x into `packages/extension/media/readme/{en,zh}/`. That page is not packaged into the extension.
