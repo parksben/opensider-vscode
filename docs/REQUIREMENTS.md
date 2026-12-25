@@ -50,6 +50,7 @@
 
 - Inline `/` skill filtering stays focus-in-composer, and typing whitespace after `/` (for example `/skill argument`) closes the skill popup immediately and releases keyboard interception so Enter sends normally and further text is not disturbed.
 - Agent config-option choices (such as reasoning effort) are remembered per agent × model × config option. Switching models or reopening/reloading a session restores each model's own remembered value when the engine still advertises it; sending a message or loading a session must not reset a chosen value back to the engine default, and values no longer advertised fall back to the engine's current value.
+- The composer agent switcher menu must open visibly within the viewport. Its portaled popup is fixed-positioned; never combine `fixed` with a conflicting position utility such as `relative`.
 
 ## Restore checkpoint
 
