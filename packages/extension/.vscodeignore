@@ -3,6 +3,7 @@ shared/**
 tsconfig.json
 esbuild.mjs
 vite.webview.config.ts
+vite.detail.config.ts
 node_modules/**
 package-lock.json
 **/*.map
