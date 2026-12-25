@@ -2,6 +2,10 @@
 
 [English](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.md)
 
+## 0.4.9
+
+修复 Agent 页面在较窄侧栏中溢出，并修复较老 macOS 版本上的系统权限不可用问题：macOS 宿主二进制改为以 macOS 13.0 为目标，升级后会自动重建与当前系统不兼容的权限 Helper，兼容环境下的已有授权保持不变。
+
 ## 0.4.8
 
 优化会话抽屉在常驻与自动收起模式下的宽度拖拽性能（逐帧更新宽度，避免整页重渲染）；中文界面的置顶切换按钮 tooltip 改为「列表常驻」。

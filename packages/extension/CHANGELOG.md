@@ -2,6 +2,10 @@
 
 [中文](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.zh-CN.md)
 
+## 0.4.9
+
+Fixed the Agent page overflowing in narrow side panels and fixed macOS system permissions on older macOS releases. macOS builds now target macOS 13.0, and an incompatible cached permission helper is rebuilt automatically after upgrading while compatible installs keep their grants.
+
 ## 0.4.8
 
 Smoothed session drawer width dragging in both pinned and auto-hide modes by updating width per animation frame without re-rendering the whole app, and renamed the Chinese pin tooltip to 「列表常驻」.
