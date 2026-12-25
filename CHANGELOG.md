@@ -2,6 +2,10 @@
 
 [中文](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.zh-CN.md)
 
+## 0.4.6
+
+Replaced the drawer's spring-damped motion with a clean 300ms ease-out slide, keeping the left edge flush with the viewport with no gap during transitions.
+
 ## 0.4.5
 
 Refined the session drawer with a hover-on-handle trigger, a 300ms spring-damped slide transition, a 300ms close grace period, and auto-collapse after switching sessions in auto-hide mode.

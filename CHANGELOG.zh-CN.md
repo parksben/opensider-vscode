@@ -2,6 +2,10 @@
 
 [English](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.md)
 
+## 0.4.6
+
+将会话抽屉动效改为 300ms ease-out 平稳滑出，去掉弹性回弹，展开过程中左边缘始终贴合视口左侧不留空隙。
+
 ## 0.4.5
 
 优化会话列表抽屉：仅贴边按钮 hover 唤出，展开/收起与常驻态切换使用 300ms 弹性平移过渡，移出后保留 300ms 收起缓冲，非暂驻态切换会话后自动收起。
