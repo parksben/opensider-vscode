@@ -2,6 +2,10 @@
 
 [中文](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.zh-CN.md)
 
+## 0.4.8
+
+Smoothed session drawer width dragging in both pinned and auto-hide modes by updating width per animation frame without re-rendering the whole app, and renamed the Chinese pin tooltip to 「列表常驻」.
+
 ## 0.4.7
 
 Removed the header's bottom divider and title icon, and strengthened the transcript scroll masks with a 36px eased gradient, matching the header background for the top edge and the conversation background for the bottom edge.
