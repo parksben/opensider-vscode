@@ -45,7 +45,7 @@ import { SessionDrawer } from "./components/SessionDrawer";
 import { SettingsPage } from "./components/SettingsPage";
 import { applyLocale, detectBrowserLocale, readCachedLocale, writeCachedLocale, t, type Locale } from "./i18n";
 import { BindRegistry, findSessionIdByAcpId } from "./session-bind";
-import { displayMentionText } from "./mentions";
+import { displayMentionText, mentionsOf } from "./mentions";
 import { buildTitlePrompt, resolveTitleResponse, titleRequestDecision, titleSeed, type TitleJob } from "./title";
 import { IDLE_STEER_BOUNDARY, steerBoundaryStep, type SteerBoundaryState } from "./steer-boundary";
 import { optionApplyKey, optionMemoryFor, planOptionMemory, rememberOption, type AgentOptionMemory } from "./agent-option-memory";
@@ -794,6 +794,13 @@ export function App() {
 
   useEffect(() => {
     const hostReady = status === "ready" || status === "idle";
+    if (activeTab === "crons" && hostReady && automation.hasUnseenRuns) {
+      sendRef.current({ type: "automation.crons.markViewed" });
+    }
+  }, [activeTab, status, automation.hasUnseenRuns]);
+
+  useEffect(() => {
+    const hostReady = status === "ready" || status === "idle";
     if (activeTab === "settings" && hostReady && !permissionsHostReadyRef.current) {
       refreshSystemPermissions();
     }
@@ -1165,6 +1172,14 @@ export function App() {
     streamBatchTimerRef.current = window.setTimeout(flushStreamBatch, 100);
   };
 
+  const markQuickCommandsUsed = (text: string) => {
+    const names = new Set<string>();
+    for (const mention of mentionsOf(text)) {
+      if (mention.kind === "quick" && mention.name.trim()) names.add(mention.name.trim());
+    }
+    for (const name of names) sendRef.current({ type: "automation.quick.used", name });
+  };
+
   const settleAutomationRequest = (requestId: string | undefined, msg: HostToExt) => {
     if (!requestId) return;
     const settle = automationPendingRef.current.get(requestId);
@@ -1192,7 +1207,11 @@ export function App() {
     }
     if (msg.type === "automation.state") {
       settleAutomationRequest(msg.requestId, msg);
-      setAutomation({ crons: msg.crons ?? [], quicks: msg.quicks ?? [] });
+      setAutomation({
+        crons: msg.crons ?? [],
+        quicks: msg.quicks ?? [],
+        hasUnseenRuns: msg.hasUnseenRuns === true,
+      });
       setAutomationMeta({
         agents: msg.agents,
         models: msg.models,
@@ -1383,6 +1402,7 @@ export function App() {
       if (regen && ticket.kind === "new") {
         pendingRegen.current.delete(ticket.localId);
         const { skillPrefix, body } = wrapUserPrompt(regen.text, regen.attachments, skillsRef.current);
+        markQuickCommandsUsed(regen.text);
         beginTurn(ticket.localId);
         setError(undefined);
         sendPrompt(
@@ -2287,6 +2307,7 @@ export function App() {
       patchSession(session.id, (item) => ({ ...item, pendingForkContext: undefined }));
     }
     const { skillPrefix, body } = wrapUserPrompt(text, attachments, skillsRef.current);
+    markQuickCommandsUsed(text);
     // Steering belongs to the current running turn; do not reset its start time.
     const running = runningIdsRef.current.has(localId);
     if (!running || (!options.steer && !options.interrupt)) beginTurn(localId);
@@ -3090,6 +3111,13 @@ export function App() {
           error={error}
           progress={progress}
           sessionTitle={selected.title}
+          count={
+            activeTab === "crons"
+              ? automation.crons.length
+              : activeTab === "quicks"
+                ? automation.quicks.length
+                : undefined
+          }
           drawerPinned={drawerPinned}
           onRetry={retryConnection}
           onToggleDrawerMode={activeTab === "sessions" ? toggleDrawerMode : undefined}
@@ -3374,6 +3402,7 @@ export function App() {
         locale={locale}
         activeTab={activeTab}
         updateAvailable={updateAvailable}
+        cronsUnseen={automation.hasUnseenRuns}
         onSelect={(next) => {
           if (next === "settings" && activeTab === "settings") requestSettingsReleaseCheck();
           if (next !== "crons" || activeTab === "crons") setAutomationHistoryId(null);
