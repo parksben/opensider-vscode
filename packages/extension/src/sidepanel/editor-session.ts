@@ -2,9 +2,13 @@ import type { Locale } from "./i18n";
 
 export type EditorTheme = "dark" | "light";
 
+export type EditorTitleMode = "static" | "cron" | "quick";
+
 export type EditorSession = {
   id: string;
   title: string;
+  titleBaseline: string;
+  titleMode: EditorTitleMode;
   locale: Locale;
   draft: string;
   baseline: string;
@@ -17,6 +21,7 @@ export type EditorPayload = EditorSession & { theme: EditorTheme };
 export function createEditorSession(input: {
   id: string;
   title: string;
+  titleMode?: EditorTitleMode;
   locale: Locale;
   value: string;
   theme?: EditorTheme;
@@ -25,6 +30,8 @@ export function createEditorSession(input: {
   return {
     id: input.id,
     title: input.title,
+    titleBaseline: input.title,
+    titleMode: input.titleMode ?? "static",
     locale: input.locale,
     draft: input.value,
     baseline: input.value,
@@ -35,6 +42,18 @@ export function createEditorSession(input: {
 
 export function isEditorDirty(session: Pick<EditorSession, "draft" | "baseline">): boolean {
   return session.draft !== session.baseline;
+}
+
+export function isEditorTitleDirty(
+  session: Pick<EditorSession, "title" | "titleBaseline" | "titleMode">,
+): boolean {
+  return session.titleMode !== "static" && session.title !== session.titleBaseline;
+}
+
+export function isEditorSessionDirty(
+  session: Pick<EditorSession, "draft" | "baseline" | "title" | "titleBaseline" | "titleMode">,
+): boolean {
+  return isEditorDirty(session) || isEditorTitleDirty(session);
 }
 
 export function formatSavedClock(ms: number): string {
