@@ -2,6 +2,10 @@
 
 [中文](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.zh-CN.md)
 
+## 0.5.1
+
+Localized scheduled-task errors and replaced the one-time task toggle with an automatic time-based enable flow and an Expired marker. Version-update prompts now appear promptly when a new release is detected, are throttled to one automatic prompt per hour, and always check again on entering Settings.
+
 ## 0.5.0
 
 Adds OS-level scheduled tasks with an independent persistent context, and # quick commands with a caret-anchored picker and composer chips. Scheduled tasks and quick commands are managed from compact sidebar modals with final-result-only run history, and one-time task completion, form styling and quick-command interactions were fixed.
