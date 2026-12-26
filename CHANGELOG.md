@@ -2,6 +2,12 @@
 
 [中文](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.zh-CN.md)
 
+## 0.6.0
+
+Refresh scheduled tasks and quick commands with filterable lists, sticky toolbars, last-run/last-used status, anchored confirmations, and a dedicated run-history page.
+Add Agent enable/disable controls and a sidebar/window toggle that opens a focused standalone window, unify the panel background across light and dark themes, and refine session drawer hover and resize behavior.
+Hide all restore-checkpoint actions while a turn is running and simplify macOS permission descriptions.
+
 ## 0.5.3
 
 Reset stale macOS TCC records for a capability before opening its authorization prompt, so System Settings no longer shows an already-enabled Accessibility switch that prevents the settings page from detecting the grant.
