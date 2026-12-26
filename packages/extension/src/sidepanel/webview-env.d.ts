@@ -42,6 +42,17 @@ interface Window {
   __opensiderExtensionVersion?: string;
   /** VS Code's display language (BCP-47), baked in by panelHtml. */
   __opensiderLanguage?: string;
+  /** Initial state baked into the fullscreen editor webview by editorHtml. */
+  __opensiderEditor?: {
+    id: string;
+    title: string;
+    locale: "en" | "zh";
+    draft: string;
+    baseline: string;
+    savedAt: number;
+    updatedAt: number;
+    theme: "dark" | "light";
+  };
 }
 
 declare module "*.svg?url" {

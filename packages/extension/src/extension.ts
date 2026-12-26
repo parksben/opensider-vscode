@@ -31,7 +31,39 @@ type WebviewMessage =
   | { type: "peer.probe"; requestId: string; target?: "browser" }
   | { type: "terminal.show"; terminalId: string }
   | { type: "output.open"; id: string; command: string; output: string }
-  | { type: "selection.dismiss"; key: string };
+  | { type: "selection.dismiss"; key: string }
+  | {
+      type: "editor.open";
+      id: string;
+      title: string;
+      locale: "en" | "zh";
+      value: string;
+      theme: "dark" | "light";
+    }
+  | { type: "editor.close"; id: string; mode: "save" | "discard" };
+
+type EditorPayload = {
+  id: string;
+  title: string;
+  locale: "en" | "zh";
+  draft: string;
+  baseline: string;
+  savedAt: number;
+  updatedAt: number;
+  theme: "dark" | "light";
+};
+
+type ActiveEditor = EditorPayload & {
+  panel: vscode.WebviewPanel;
+  explicitClose: boolean;
+};
+
+type EditorWebviewMessage = {
+  type?: string;
+  id?: string;
+  draft?: string;
+  url?: string;
+};
 
 const VIEW_ID = "opensider-vscode.chat";
 
@@ -92,6 +124,32 @@ function panelHtml(webview: vscode.Webview, extensionPath: string, version: stri
     "</head>",
     `<meta http-equiv="Content-Security-Policy" content="${csp}">\n` +
       `<script nonce="${nonce}">window.__opensiderWorkspace=${boot};window.__opensiderExtensionVersion=${extensionVersion};window.__opensiderLanguage=${language};</script>\n</head>`,
+  );
+}
+
+function editorHtml(webview: vscode.Webview, extensionPath: string, payload: EditorPayload): string {
+  const dist = path.join(extensionPath, "dist", "editor");
+  let html = readFileSync(path.join(dist, "index.html"), "utf8");
+  const nonce = Math.random().toString(36).slice(2);
+  html = html.replace(/(src|href)="([^"]+)"/g, (full, attr: string, url: string) => {
+    if (/^(https?:|data:)/.test(url)) return full;
+    const file = path.join(dist, url.replace(/^\.\//, ""));
+    return `${attr}="${webview.asWebviewUri(vscode.Uri.file(file))}"`;
+  });
+  const csp = [
+    "default-src 'none'",
+    `img-src ${webview.cspSource} data: blob: https:`,
+    `style-src ${webview.cspSource} 'unsafe-inline' https://fonts.googleapis.com`,
+    `font-src ${webview.cspSource} https://fonts.gstatic.com`,
+    `script-src 'nonce-${nonce}'`,
+  ].join("; ");
+  html = html.replace(/<script\b/g, `<script nonce="${nonce}"`);
+  const state = JSON.stringify(payload).replace(/</g, "\\u003c");
+  const language = JSON.stringify(vscode.env.language).replace(/</g, "\\u003c");
+  return html.replace(
+    "</head>",
+    `<meta http-equiv="Content-Security-Policy" content="${csp}">\n` +
+      `<script nonce="${nonce}">window.__opensiderEditor=${state};window.__opensiderLanguage=${language};</script>\n</head>`,
   );
 }
 
@@ -164,6 +222,7 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
     this.post({ type: "terminal.state", state }),
   );
   private queue: unknown[] = [];
+  private activeEditor: ActiveEditor | undefined;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -244,6 +303,14 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
       }
       return;
     }
+    if (message.type === "editor.open") {
+      this.openEditor(message);
+      return;
+    }
+    if (message.type === "editor.close") {
+      this.closeEditor(message.id);
+      return;
+    }
     if (message.type === "host") {
       if (this.handleTerminal(message.message)) return;
       if (this.handleLocal(message.message)) return;
@@ -310,6 +377,100 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
         },
       );
     }
+  }
+
+  private openEditor(message: Extract<WebviewMessage, { type: "editor.open" }>): void {
+    if (this.activeEditor) {
+      const previous = this.activeEditor;
+      this.activeEditor = undefined;
+      previous.explicitClose = true;
+      previous.panel.dispose();
+    }
+    const now = Date.now();
+    const payload: EditorPayload = {
+      id: message.id,
+      title: message.title,
+      locale: message.locale,
+      draft: message.value,
+      baseline: message.value,
+      savedAt: 0,
+      updatedAt: now,
+      theme: message.theme,
+    };
+    const panel = vscode.window.createWebviewPanel(
+      "opensider.markdownEditor",
+      message.title,
+      vscode.ViewColumn.Beside,
+      {
+        enableScripts: true,
+        localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, "dist")],
+      },
+    );
+    panel.webview.html = editorHtml(panel.webview, this.context.extensionPath, payload);
+    this.activeEditor = { ...payload, panel, explicitClose: false };
+    panel.webview.onDidReceiveMessage((editorMessage: EditorWebviewMessage) =>
+      this.onEditorWebview(editorMessage, panel),
+    );
+    panel.onDidDispose(() => this.onEditorDisposed(panel));
+  }
+
+  private editorPayload(active: ActiveEditor): EditorPayload {
+    return {
+      id: active.id,
+      title: active.title,
+      locale: active.locale,
+      draft: active.draft,
+      baseline: active.baseline,
+      savedAt: active.savedAt,
+      updatedAt: active.updatedAt,
+      theme: active.theme,
+    };
+  }
+
+  private onEditorWebview(message: EditorWebviewMessage, panel: vscode.WebviewPanel): void {
+    const active = this.activeEditor;
+    if (!active || active.panel !== panel) return;
+    if (!message) return;
+    if (message.type === "openExternal" && typeof message.url === "string") {
+      const target = resolveWorkspaceFile(message.url);
+      if (target) void openWorkspaceFile(target);
+      else void vscode.env.openExternal(vscode.Uri.parse(message.url));
+      return;
+    }
+    if (message.id !== active.id) return;
+    if (message.type === "editor.update" && typeof message.draft === "string") {
+      active.draft = message.draft;
+      active.updatedAt = Date.now();
+      this.post({ type: "editor.state", ...this.editorPayload(active) });
+      return;
+    }
+    if (message.type === "editor.save" && typeof message.draft === "string") {
+      const now = Date.now();
+      active.draft = message.draft;
+      active.baseline = message.draft;
+      active.savedAt = now;
+      active.updatedAt = now;
+      void panel.webview
+        .postMessage({ type: "editor.saved", id: active.id, baseline: active.baseline, savedAt: active.savedAt })
+        .then(undefined, () => undefined);
+      this.post({ type: "editor.state", ...this.editorPayload(active) });
+    }
+  }
+
+  private onEditorDisposed(panel: vscode.WebviewPanel): void {
+    const active = this.activeEditor;
+    if (!active || active.panel !== panel) return;
+    this.activeEditor = undefined;
+    if (active.explicitClose) return;
+    this.post({ type: "editor.disposed", ...this.editorPayload(active) });
+  }
+
+  private closeEditor(id: string): void {
+    const active = this.activeEditor;
+    if (!active || active.id !== id) return;
+    active.explicitClose = true;
+    this.activeEditor = undefined;
+    active.panel.dispose();
   }
 
   /**
@@ -562,6 +723,12 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   dispose(): void {
+    if (this.activeEditor) {
+      const active = this.activeEditor;
+      this.activeEditor = undefined;
+      active.explicitClose = true;
+      active.panel.dispose();
+    }
     this.activeFilePush.dispose();
     this.host.stop();
     this.terminals.dispose();
