@@ -4,7 +4,7 @@
 
 ## 0.5.1
 
-Localized scheduled-task errors and replaced the one-time task toggle with an automatic time-based enable flow and an Expired marker. Version-update prompts now appear promptly when a new release is detected, are throttled to one automatic prompt per hour, and always check again on entering Settings.
+Localized scheduled-task errors, replaced the one-time task toggle with an automatic time-based enable flow and an Expired marker, and made version-update prompts timely with a one-hour throttle and a fresh check when entering Settings. Also replaced native date/time inputs with a themed picker, switched recurring tasks to a validated cron expression field with live localized descriptions, added a fullscreen two-pane Markdown editor tab for scheduled-task prompts and quick commands with save, undo, redo, and unsaved-change prompts, and added install/update star and issue-feedback guidance.
 
 ## 0.5.0
 
