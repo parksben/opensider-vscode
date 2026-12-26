@@ -41,7 +41,8 @@ type WebviewMessage =
       value: string;
       theme: "dark" | "light";
     }
-  | { type: "editor.close"; id: string; mode: "save" | "discard" };
+  | { type: "editor.close"; id: string; mode: "save" | "discard" }
+  | { type: "detach.toggle" };
 
 type EditorPayload = {
   id: string;
@@ -104,7 +105,7 @@ function safeUploadRel(value: string): string {
   return path.join(...parts);
 }
 
-function panelHtml(webview: vscode.Webview, extensionPath: string, version: string): string {
+function panelHtml(webview: vscode.Webview, extensionPath: string, version: string, detached = false): string {
   const dist = path.join(extensionPath, "dist", "panel");
   let html = readFileSync(path.join(dist, "index.html"), "utf8");
   const nonce = Math.random().toString(36).slice(2);
@@ -133,7 +134,7 @@ function panelHtml(webview: vscode.Webview, extensionPath: string, version: stri
   return html.replace(
     "</head>",
     `<meta http-equiv="Content-Security-Policy" content="${csp}">\n` +
-      `<script nonce="${nonce}">window.__opensiderWorkspace=${boot};window.__opensiderExtensionVersion=${extensionVersion};window.__opensiderLanguage=${language};</script>\n</head>`,
+      `<script nonce="${nonce}">window.__opensiderWorkspace=${boot};window.__opensiderExtensionVersion=${extensionVersion};window.__opensiderLanguage=${language};window.__opensiderDetached=${detached ? "true" : "false"};</script>\n</head>`,
   );
 }
 
@@ -207,6 +208,11 @@ function prepareStableHost(extensionPath: string): string {
 
 class ChatViewProvider implements vscode.WebviewViewProvider {
   private view: vscode.WebviewView | undefined;
+  private panel: vscode.WebviewPanel | undefined;
+  private viewReady = false;
+  private panelReady = false;
+  private hydrated = false;
+  private disposing = false;
   private host = new HostProcess({
     onMessage: (message) => this.post({ type: "host", message }),
     onExit: (error) => this.post({ type: "host", message: { type: "status", state: "error", error } }),
@@ -225,7 +231,6 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
   private readonly activeFilePush = new Throttle(250, () => this.pushActiveFile());
   private pendingPin: CodeAttachment | undefined;
   private started = false;
-  private webReady = false;
   private readonly outputs = new OutputDocuments();
   private readonly diffs = new DiffDocuments();
   private readonly terminals = new TerminalRegistry((state) =>
@@ -241,7 +246,7 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
 
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view;
-    this.webReady = false;
+    this.viewReady = false;
     view.webview.options = {
       enableScripts: true,
       localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, "dist")],
@@ -250,15 +255,23 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
       view.webview,
       this.context.extensionPath,
       String(this.context.extension.packageJSON.version ?? ""),
+      Boolean(this.panel),
     );
-    view.webview.onDidReceiveMessage((message: WebviewMessage) => this.onWebview(message));
+    view.webview.onDidReceiveMessage((message: WebviewMessage) => this.onWebview(message, "view"));
     view.onDidDispose(() => {
-      if (this.view === view) this.view = undefined;
+      if (this.view === view) {
+        this.view = undefined;
+        this.viewReady = false;
+      }
     });
     this.ensureHost();
   }
 
   focus(): void {
+    if (this.panel) {
+      this.panel.reveal(vscode.ViewColumn.Active);
+      return;
+    }
     // 视图挂在辅助侧栏（右侧）。它默认是收起的，所以先展开再聚焦，
     // 否则命令打在一个隐藏容器上，用户点了看不到任何反应。
     void vscode.commands.executeCommand("workbench.action.focusAuxiliaryBar").then(
@@ -272,13 +285,53 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
     if (!attachment) return;
     attachment.pinned = true;
     attachment.id = `${selectionKey(attachment)}:${Date.now()}`;
-    if (!this.view) {
+    if (!this.view && !this.panel) {
       this.pendingPin = attachment;
       this.focus();
       return;
     }
     this.post({ type: "pin", attachment });
     this.focus();
+  }
+
+  private toggleDetached(): void {
+    if (this.panel) {
+      this.panel.dispose();
+      return;
+    }
+    const panel = vscode.window.createWebviewPanel(
+      "opensider.chatDetached",
+      "OpenSider",
+      vscode.ViewColumn.Active,
+      {
+        enableScripts: true,
+        retainContextWhenHidden: true,
+        localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, "dist")],
+      },
+    );
+    this.panel = panel;
+    this.panelReady = false;
+    panel.webview.html = panelHtml(
+      panel.webview,
+      this.context.extensionPath,
+      String(this.context.extension.packageJSON.version ?? ""),
+      true,
+    );
+    panel.webview.onDidReceiveMessage((message: WebviewMessage) => this.onWebview(message, "panel"));
+    panel.onDidDispose(() => this.onDetachedPanelDisposed(panel));
+    this.postDetachState();
+  }
+
+  private postDetachState(): void {
+    this.post({ type: "detach.state", detached: Boolean(this.panel) });
+  }
+
+  private onDetachedPanelDisposed(panel: vscode.WebviewPanel): void {
+    if (this.panel !== panel) return;
+    this.panel = undefined;
+    this.panelReady = false;
+    this.postDetachState();
+    if (!this.disposing) this.focus();
   }
 
   private ensureHost(): void {
@@ -296,21 +349,31 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
     this.host.send({ type: "agents.detect" });
   }
 
-  private onWebview(message: WebviewMessage): void {
+  private onWebview(message: WebviewMessage, source: "view" | "panel"): void {
+    if (message.type === "detach.toggle") {
+      this.toggleDetached();
+      return;
+    }
     if (message.type === "ready") {
-      this.webReady = true;
+      if (source === "view") this.viewReady = true;
+      else this.panelReady = true;
+      const firstReady = !this.hydrated;
+      this.hydrated = true;
       const queued = this.queue;
       this.queue = [];
       for (const item of queued) this.postToWebview(item);
+      this.postDetachState();
       this.pushWorkspace();
       this.pushWindow();
       this.pushSelection();
       this.pushTabs();
+      this.lastActiveFile = null;
       this.pushActiveFile();
       if (this.pendingPin) {
         this.post({ type: "pin", attachment: this.pendingPin });
         this.pendingPin = undefined;
       }
+      if (!firstReady) this.host.send({ type: "hello" });
       return;
     }
     if (message.type === "editor.open") {
@@ -718,17 +781,17 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   noteActiveFile(): void {
-    if (!this.view) return;
+    if (!this.view && !this.panel) return;
     this.activeFilePush.schedule();
   }
 
   noteSelection(): void {
-    if (!this.view) return;
+    if (!this.view && !this.panel) return;
     this.pushSelection();
   }
 
   noteWorkspace(): void {
-    if (!this.view) return;
+    if (!this.view && !this.panel) return;
     this.pushWorkspace();
   }
 
@@ -737,12 +800,14 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   noteTabs(): void {
-    if (!this.view) return;
+    if (!this.view && !this.panel) return;
     this.pushTabs();
   }
 
   private post(message: unknown): void {
-    if (!this.webReady || !this.view) {
+    const hasReadyWebview =
+      (Boolean(this.view) && this.viewReady) || (Boolean(this.panel) && this.panelReady);
+    if (!hasReadyWebview) {
       this.queue.push(message);
       return;
     }
@@ -751,14 +816,24 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
 
   /** A disposed/reloading webview rejects the send; that must not become an unhandled rejection. */
   private postToWebview(message: unknown): void {
-    const view = this.view;
-    if (!view) return;
-    void view.webview.postMessage(message).then(undefined, (error: unknown) => {
-      console.warn("opensider: webview postMessage failed", error);
-    });
+    const targets: vscode.Webview[] = [];
+    if (this.view && this.viewReady) targets.push(this.view.webview);
+    if (this.panel && this.panelReady) targets.push(this.panel.webview);
+    for (const webview of targets) {
+      void webview.postMessage(message).then(undefined, (error: unknown) => {
+        console.warn("opensider: webview postMessage failed", error);
+      });
+    }
   }
 
   dispose(): void {
+    this.disposing = true;
+    if (this.panel) {
+      const panel = this.panel;
+      this.panel = undefined;
+      this.panelReady = false;
+      panel.dispose();
+    }
     if (this.activeEditor) {
       const active = this.activeEditor;
       this.activeEditor = undefined;

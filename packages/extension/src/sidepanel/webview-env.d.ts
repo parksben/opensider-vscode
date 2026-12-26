@@ -42,6 +42,8 @@ interface Window {
   __opensiderExtensionVersion?: string;
   /** VS Code's display language (BCP-47), baked in by panelHtml. */
   __opensiderLanguage?: string;
+  /** Whether this webview is the detached editor panel, baked in by panelHtml. */
+  __opensiderDetached?: boolean;
   /** Initial state baked into the fullscreen editor webview by editorHtml. */
   __opensiderEditor?: {
     id: string;

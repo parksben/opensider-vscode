@@ -24,7 +24,7 @@ import { activeFileForPrompt, sameActiveFileDisplay, type ActiveFile } from "@sh
 import { applyAcpUpdate, createUserMessage, usageFromUpdate } from "./acp-messages";
 import { ARCHIVE_CHECK_MS, ARCHIVE_REQUEST_TIMEOUT_MS, ARCHIVE_RETRY_MS, pickSessionsToArchive } from "./archive";
 import { StateChunkSink } from "../state-transfer";
-import { ACTIVE_FILE_EVENT, connectSidebar, TERMINAL_EVENT, WORKSPACE_EVENT } from "./bridge";
+import { ACTIVE_FILE_EVENT, connectSidebar, DETACH_EVENT, TERMINAL_EVENT, toggleDetached, WORKSPACE_EVENT } from "./bridge";
 import { changedFilesOf } from "./changed-files";
 import { checkpointRestoreTarget } from "./checkpoint";
 import type { ChatMessage, PermissionRequest, PlanPrompt, QuestionPrompt, TodoItem } from "./chat-types";
@@ -163,6 +163,7 @@ export function App() {
   const [sawAgents, setSawAgents] = useState(false);
   const [progress, setProgress] = useState<AgentProgress>();
   const [activeTab, setActiveTab] = useState<MainTab>("sessions");
+  const [panelDetached, setPanelDetached] = useState(() => Boolean(window.__opensiderDetached));
   const [sessionsUnseen, setSessionsUnseen] = useState(false);
   const [automation, setAutomation] = useState<AutomationState>({ crons: [], quicks: [] });
   const [automationMeta, setAutomationMeta] = useState<AutomationMeta>({});
@@ -729,6 +730,12 @@ export function App() {
       window.removeEventListener(TERMINAL_EVENT, onTerminal);
       window.removeEventListener(ACTIVE_FILE_EVENT, onActiveFile);
     };
+  }, []);
+
+  useEffect(() => {
+    const onDetach = (event: Event) => setPanelDetached(Boolean((event as CustomEvent<boolean>).detail));
+    window.addEventListener(DETACH_EVENT, onDetach);
+    return () => window.removeEventListener(DETACH_EVENT, onDetach);
   }, []);
 
   const selected = useMemo(
@@ -3466,6 +3473,8 @@ export function App() {
         updateAvailable={updateAvailable}
         cronsUnseen={automation.hasUnseenRuns}
         sessionsUnseen={sessionsUnseen}
+        detached={panelDetached}
+        onToggleDetached={toggleDetached}
         onSelect={(next) => {
           if (next === "settings" && activeTab === "settings") requestSettingsReleaseCheck();
           if (next !== "crons" || activeTab === "crons") setAutomationHistoryId(null);
