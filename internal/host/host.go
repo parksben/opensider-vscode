@@ -1418,7 +1418,7 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 		skillPrefix += "\n\n"
 	}
 	permissionHint := h.permissionPromptHint()
-	stop, err := runtime.client.Prompt(skillPrefix + automationPromptPreamble() + windowBlock + currentFile + prefix + permissionHint + str(msg["text"]))
+	stop, err := runtime.client.Prompt(skillPrefix + automationPromptPreamble() + worktreePromptPreamble() + windowBlock + currentFile + prefix + permissionHint + str(msg["text"]))
 	interrupted, done := h.endPrompt(runtime)
 	if done != nil {
 		close(done)
