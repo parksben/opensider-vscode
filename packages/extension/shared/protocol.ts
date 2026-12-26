@@ -259,7 +259,7 @@ export type ExtToHost =
    * `announce` is the panel's first check after it loads: a newer tag should open the
    * update dialog. Later polls omit it and only refresh the header button.
    */
-  | { type: "release.check"; announce?: boolean }
+  | { type: "release.check"; announce?: boolean; requestId?: string }
   /**
    * `cwd` is where an ACP session runs and follows the active editor in a multi-root
    * workspace. `key` is the window's stable identity and is what persisted state is
@@ -499,7 +499,7 @@ export type FsPickMode = "mixed" | "files" | "folders";
 
 export type HostToExt =
   | { type: "hello"; workspace: string; agentPath: string; providerId?: string; version?: string }
-  | { type: "release"; version?: string; latest?: string; checkedAt?: string; announce?: boolean }
+  | { type: "release"; version?: string; latest?: string; checkedAt?: string; announce?: boolean; requestId?: string }
   | { type: "ui.state"; state: Record<string, unknown> | null }
   | { type: "ui.state"; index: number; total: number; data: string }
   /** 镜像落盘回执：`savedAt` 原样带回面板写的那份状态的时间戳，用来配对归档请求。 */

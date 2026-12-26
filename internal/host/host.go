@@ -136,18 +136,18 @@ func (h *Host) main() {
 	go h.initAutomation()
 }
 
-// pollRelease asks GitHub every half hour. The panel's own load sends
-// release.check with announce set; these ticks only refresh the header button.
-// A failed lookup is logged and not forwarded — the panel must not change.
+// pollRelease asks GitHub every half hour and announces fresh results; the panel
+// throttles automatic update dialogs to once per hour. A failed lookup is logged and
+// not forwarded — the panel must not change.
 func (h *Host) pollRelease() {
 	ticker := time.NewTicker(30 * time.Minute)
 	defer ticker.Stop()
 	for range ticker.C {
-		h.checkRelease(false)
+		h.checkRelease(true, "")
 	}
 }
 
-func (h *Host) checkRelease(announce bool) {
+func (h *Host) checkRelease(announce bool, requestID string) {
 	info, err := release.Latest(8 * time.Second)
 	if err != nil {
 		log.Log("release check failed: " + err.Error())
@@ -162,6 +162,9 @@ func (h *Host) checkRelease(announce bool) {
 	}
 	if announce {
 		msg["announce"] = true
+	}
+	if requestID != "" {
+		msg["requestId"] = requestID
 	}
 	h.send(msg)
 }
@@ -1010,7 +1013,8 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 		return nil
 	case "release.check":
 		announce, _ := msg["announce"].(bool)
-		go h.checkRelease(announce)
+		requestID := str(msg["requestId"])
+		go h.checkRelease(announce, requestID)
 		return nil
 	case "hello":
 		h.sendHello()

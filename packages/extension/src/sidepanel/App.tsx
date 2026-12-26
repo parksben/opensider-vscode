@@ -59,7 +59,14 @@ import {
   type ThemePreference,
 } from "./theme";
 import type { QueuedMessage } from "./queued-message";
-import { displayVersion, isNewer, type ReleaseCheckState } from "./version";
+import {
+  canAutoPopupRelease,
+  displayVersion,
+  isNewer,
+  parseReleasePopupAt,
+  RELEASE_POPUP_KEY,
+  type ReleaseCheckState,
+} from "./version";
 import {
   buildForkContext,
   applyProviderBinding,
@@ -171,8 +178,16 @@ export function App() {
   const [uninstallOpen, setUninstallOpen] = useState(false);
   const [checkState, setCheckState] = useState<ReleaseCheckState>("idle");
   const checkPendingRef = useRef(false);
+  const manualCheckIdRef = useRef<string | undefined>(undefined);
   const checkWatchdogRef = useRef(0);
   const checkResetRef = useRef(0);
+  const updateOpenRef = useRef(false);
+  updateOpenRef.current = updateOpen;
+  const releasePopupAtRef = useRef(0);
+  const releasePopupReadyRef = useRef(false);
+  const pendingReleaseAnnounceRef = useRef<{ version: string; latest: string } | undefined>(undefined);
+  const settingsCheckRef = useRef<{ requestId: string; timer: number } | undefined>(undefined);
+  const lastObservedTabRef = useRef<MainTab | undefined>(undefined);
   const [drawerWidth, setDrawerWidth] = useState(SESSION_DRAWER_DEFAULT);
   // 底部操作行那几个下拉是否已收成纯图标。它们比别的控件更早没地方，所以单独一个阈值。
   const [iconOnly, setIconOnly] = useState(false);
@@ -783,6 +798,13 @@ export function App() {
     permissionsHostReadyRef.current = hostReady;
   }, [activeTab, status]);
 
+  useEffect(() => {
+    if (activeTab === "settings" && lastObservedTabRef.current !== "settings") {
+      requestSettingsReleaseCheck();
+    }
+    lastObservedTabRef.current = activeTab;
+  }, [activeTab]);
+
   const openSessionDrawer = useCallback(() => {
     window.clearTimeout(drawerCloseTimerRef.current);
     drawerCloseTimerRef.current = 0;
@@ -987,15 +1009,56 @@ export function App() {
     checkResetRef.current = window.setTimeout(() => setCheckState("idle"), CHECK_FEEDBACK_MS);
   };
 
+  const persistReleasePopupAt = (at: number) => {
+    releasePopupAtRef.current = at;
+    try {
+      void Promise.resolve(chrome.storage.local.set({ [RELEASE_POPUP_KEY]: at })).catch(() => undefined);
+    } catch {
+      // Storage unavailable (unit/preview contexts): the in-memory throttle still applies.
+    }
+  };
+
+  const openReleaseDialog = (bypassThrottle: boolean) => {
+    if (updateOpenRef.current) return;
+    const now = Date.now();
+    if (!bypassThrottle && !canAutoPopupRelease(releasePopupAtRef.current, now)) return;
+    persistReleasePopupAt(now);
+    updateOpenRef.current = true;
+    setUpdateOpen(true);
+  };
+
+  const autoAnnounceRelease = (next: { version: string; latest: string }) => {
+    if (!releasePopupReadyRef.current) {
+      pendingReleaseAnnounceRef.current = next;
+      return;
+    }
+    if (!(isNewer(next.latest, EXTENSION_VERSION) || isNewer(next.latest, next.version))) return;
+    openReleaseDialog(false);
+  };
+
+  const requestSettingsReleaseCheck = () => {
+    const current = settingsCheckRef.current;
+    if (current) window.clearTimeout(current.timer);
+    const requestId = crypto.randomUUID();
+    const timer = window.setTimeout(() => {
+      if (settingsCheckRef.current?.requestId === requestId) settingsCheckRef.current = undefined;
+    }, CHECK_WATCHDOG_MS);
+    settingsCheckRef.current = { requestId, timer };
+    sendRef.current({ type: "release.check", announce: true, requestId });
+  };
+
   const runCheckUpdate = () => {
     if (checkPendingRef.current) return;
     checkPendingRef.current = true;
+    const requestId = crypto.randomUUID();
+    manualCheckIdRef.current = requestId;
     setCheckState("checking");
-    sendRef.current({ type: "release.check" });
+    sendRef.current({ type: "release.check", requestId });
     window.clearTimeout(checkWatchdogRef.current);
     checkWatchdogRef.current = window.setTimeout(() => {
       if (!checkPendingRef.current) return;
       checkPendingRef.current = false;
+      manualCheckIdRef.current = undefined;
       flashCheckState("failed");
     }, CHECK_WATCHDOG_MS);
   };
@@ -1169,21 +1232,36 @@ export function App() {
         version: typeof msg.version === "string" ? msg.version : "",
         latest: typeof msg.latest === "string" ? msg.latest : "",
       };
+      const requestId = typeof msg.requestId === "string" ? msg.requestId : "";
+      const manualMatch = requestId ? manualCheckIdRef.current === requestId : checkPendingRef.current;
+      const settingsMatch = requestId
+        ? settingsCheckRef.current?.requestId === requestId
+        : Boolean(settingsCheckRef.current);
       setRelease(next);
       const newer = isNewer(next.latest, EXTENSION_VERSION) || isNewer(next.latest, next.version);
       // A manual "check for updates" is waiting on exactly this reply.
-      if (checkPendingRef.current) {
+      if (manualMatch) {
         checkPendingRef.current = false;
+        manualCheckIdRef.current = undefined;
         window.clearTimeout(checkWatchdogRef.current);
         if (newer) {
           setCheckState("idle");
-          setUpdateOpen(true);
+          openReleaseDialog(true);
         } else {
           flashCheckState("current");
         }
         return;
       }
-      if (msg.announce && newer) setUpdateOpen(true);
+      // Entering Settings forces a fresh check that bypasses the one-hour throttle.
+      if (settingsMatch) {
+        const pending = settingsCheckRef.current;
+        if (pending) window.clearTimeout(pending.timer);
+        settingsCheckRef.current = undefined;
+        if (newer) openReleaseDialog(true);
+        return;
+      }
+      // Background detection (startup / poll / panel load): throttled to once per hour.
+      if (msg.announce) autoAnnounceRelease(next);
       return;
     }
     if (msg.type === "ui.state") {
@@ -2058,7 +2136,7 @@ export function App() {
     sendRef.current = send;
     reconnectRef.current = reconnect;
     // UI 每次加载先查一次。有新版本才弹窗；限频或失败时宿主不回这条，界面保持原样。
-    send({ type: "release.check", announce: true });
+    send({ type: "release.check", announce: true, requestId: crypto.randomUUID() });
     return () => {
       sendRef.current = () => undefined;
       reconnectRef.current = () => undefined;
@@ -2069,6 +2147,36 @@ export function App() {
   useEffect(() => {
     if (hydrated) tryBindCurrent();
   }, [hydrated, selectedId]);
+
+  // 更新弹窗节流：读取上次自动弹窗时间，并处理加载期间挂起的 announce。
+  useEffect(() => {
+    let cancelled = false;
+    const finish = (stored: unknown) => {
+      if (cancelled) return;
+      releasePopupAtRef.current = Math.max(releasePopupAtRef.current, parseReleasePopupAt(stored));
+      releasePopupReadyRef.current = true;
+      const pending = pendingReleaseAnnounceRef.current;
+      pendingReleaseAnnounceRef.current = undefined;
+      if (pending) autoAnnounceRelease(pending);
+    };
+    try {
+      void Promise.resolve(chrome.storage.local.get(RELEASE_POPUP_KEY))
+        .then((raw) => finish((raw as Record<string, unknown> | undefined)?.[RELEASE_POPUP_KEY]))
+        .catch(() => finish(undefined));
+    } catch {
+      finish(undefined);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (settingsCheckRef.current) window.clearTimeout(settingsCheckRef.current.timer);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!hydrated || status !== "ready") return;
@@ -3246,7 +3354,10 @@ export function App() {
         locale={locale}
         activeTab={activeTab}
         updateAvailable={updateAvailable}
-        onSelect={setActiveTab}
+        onSelect={(next) => {
+          if (next === "settings" && activeTab === "settings") requestSettingsReleaseCheck();
+          setActiveTab(next);
+        }}
       />
       {agentSwitch ? (
         <ConfirmDialog
@@ -3270,7 +3381,10 @@ export function App() {
             host: displayVersion(release?.version),
             latest: displayVersion(release?.latest),
           }}
-          onClose={() => setUpdateOpen(false)}
+          onClose={() => {
+            updateOpenRef.current = false;
+            setUpdateOpen(false);
+          }}
         />
       ) : null}
       {uninstallOpen ? (
