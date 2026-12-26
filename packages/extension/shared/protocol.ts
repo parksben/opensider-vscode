@@ -356,6 +356,7 @@ export type ExtToHost =
     }
   | { type: "cursor.reply"; id: number; result: unknown }
   | { type: "automation.list"; requestId?: string }
+  | { type: "automation.models"; requestId: string; providerId: string }
   | { type: "automation.cron.save"; requestId?: string; job: AutomationCronJobInput }
   | { type: "automation.cron.delete"; requestId?: string; id: string }
   | { type: "automation.cron.setEnabled"; requestId?: string; id: string; enabled: boolean }
@@ -564,6 +565,13 @@ export type HostToExt =
       workspace?: string;
       error?: string;
       savedId?: string;
+    }
+  | {
+      type: "automation.models";
+      requestId: string;
+      providerId: string;
+      models: AgentModel[];
+      error?: string;
     }
   | {
       type: "automation.run";
