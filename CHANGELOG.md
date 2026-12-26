@@ -2,6 +2,10 @@
 
 [中文](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.zh-CN.md)
 
+## 0.5.3
+
+Reset stale macOS TCC records for a capability before opening its authorization prompt, so System Settings no longer shows an already-enabled Accessibility switch that prevents the settings page from detecting the grant.
+
 ## 0.5.2
 
 Align the fullscreen edit button and refine the Markdown editor top bar with shortcut tooltips and updated overlay hints. Add built-in guidance for parallel repository work using git worktrees, with user confirmation before commit and merge.

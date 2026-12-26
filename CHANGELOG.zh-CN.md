@@ -2,6 +2,10 @@
 
 [English](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.md)
 
+## 0.5.3
+
+在打开系统权限授权前清理残留的 macOS TCC 记录，避免系统设置中已开启但实际未授权的辅助功能开关导致设置页无法识别授权结果。
+
 ## 0.5.2
 
 修正全屏编辑按钮对齐，并优化 Markdown 编辑器顶栏（快捷键 tooltip 与全屏蒙层提示文案）。新增内置指引：本地仓库并行开发优先使用 git worktree，并在提交和合并前请用户确认。
