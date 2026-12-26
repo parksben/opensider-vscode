@@ -1,9 +1,14 @@
 import { Maximize2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { automationText } from "../automation-copy";
+import { automationText, validateEditorTitle } from "../automation-copy";
 import { postExtension } from "../bridge";
-import { createEditorSession, type EditorSession } from "../editor-session";
+import {
+  createEditorSession,
+  isEditorSessionDirty,
+  type EditorSession,
+  type EditorTitleMode,
+} from "../editor-session";
 import type { Locale } from "../i18n";
 import { RippleButton } from "./RippleButton";
 
@@ -77,6 +82,9 @@ function UnsavedExitDialog({
 type EditorMessage = {
   type?: string;
   id?: string;
+  title?: string;
+  titleBaseline?: string;
+  titleMode?: string;
   draft?: string;
   baseline?: string;
   savedAt?: number;
@@ -86,16 +94,20 @@ type EditorMessage = {
 export function FullscreenTextarea({
   locale,
   title,
+  titleMode = "static",
   value,
   onChange,
+  onTitleChange,
   placeholder,
   minHeightClass = "min-h-[96px]",
   fullscreenHint = "editor",
 }: {
   locale: Locale;
   title: string;
+  titleMode?: EditorTitleMode;
   value: string;
   onChange: (value: string) => void;
+  onTitleChange?: (title: string) => void;
   placeholder?: string;
   minHeightClass?: string;
   fullscreenHint?: "page" | "editor";
@@ -106,7 +118,9 @@ export function FullscreenTextarea({
   const activeIdRef = useRef<string | null>(null);
   const editorRef = useRef<EditorSession | null>(null);
   const onChangeRef = useRef(onChange);
+  const onTitleChangeRef = useRef(onTitleChange);
   onChangeRef.current = onChange;
+  onTitleChangeRef.current = onTitleChange;
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -117,6 +131,13 @@ export function FullscreenTextarea({
       if (!previous) return;
       const next: EditorSession = {
         ...previous,
+        title: typeof data.title === "string" ? data.title : previous.title,
+        titleBaseline:
+          typeof data.titleBaseline === "string" ? data.titleBaseline : previous.titleBaseline,
+        titleMode:
+          data.titleMode === "cron" || data.titleMode === "quick"
+            ? data.titleMode
+            : previous.titleMode,
         draft: typeof data.draft === "string" ? data.draft : previous.draft,
         baseline: typeof data.baseline === "string" ? data.baseline : previous.baseline,
         savedAt: typeof data.savedAt === "number" ? data.savedAt : previous.savedAt,
@@ -125,8 +146,11 @@ export function FullscreenTextarea({
       editorRef.current = next;
       setEditor(next);
       if (next.baseline !== previous.baseline) onChangeRef.current(next.baseline);
+      if (next.titleMode !== "static" && next.titleBaseline !== previous.titleBaseline) {
+        onTitleChangeRef.current?.(next.titleBaseline);
+      }
       if (data.type === "editor.disposed") {
-        if (next.draft !== next.baseline) {
+        if (isEditorSessionDirty(next)) {
           setConfirmOpen(true);
         } else {
           activeIdRef.current = null;
@@ -153,28 +177,35 @@ export function FullscreenTextarea({
     if (activeIdRef.current) return;
     const id = crypto.randomUUID();
     const theme = document.documentElement.dataset.theme === "light" ? "light" : "dark";
-    const next = createEditorSession({ id, title, locale, value, theme });
+    const next = createEditorSession({ id, title, titleMode, locale, value, theme });
     activeIdRef.current = id;
     editorRef.current = next;
     setEditor(next);
-    postExtension({ type: "editor.open", id, title, locale, value, theme });
-  }, [locale, title, value]);
+    postExtension({ type: "editor.open", id, title, titleMode, locale, value, theme });
+  }, [locale, title, titleMode, value]);
 
   const closeEditor = useCallback((commit: boolean) => {
     const current = editorRef.current;
     const id = activeIdRef.current;
-    if (commit && current) onChangeRef.current(current.draft);
+    if (commit && current && validateEditorTitle(current.titleMode, current.title, locale)) {
+      setConfirmOpen(false);
+      return;
+    }
+    if (commit && current) {
+      onChangeRef.current(current.draft);
+      if (current.titleMode !== "static") onTitleChangeRef.current?.(current.title.trim());
+    }
     activeIdRef.current = null;
     editorRef.current = null;
     setEditor(null);
     setConfirmOpen(false);
     if (id) postExtension({ type: "editor.close", id, mode: commit ? "save" : "discard" });
-  }, []);
+  }, [locale]);
 
   const onExit = useCallback(() => {
     const current = editorRef.current;
     if (!current) return;
-    if (current.draft !== current.baseline) {
+    if (isEditorSessionDirty(current)) {
       setConfirmOpen(true);
       return;
     }

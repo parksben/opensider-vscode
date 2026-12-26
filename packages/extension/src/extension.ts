@@ -36,6 +36,7 @@ type WebviewMessage =
       type: "editor.open";
       id: string;
       title: string;
+      titleMode: "static" | "cron" | "quick";
       locale: "en" | "zh";
       value: string;
       theme: "dark" | "light";
@@ -45,6 +46,8 @@ type WebviewMessage =
 type EditorPayload = {
   id: string;
   title: string;
+  titleBaseline: string;
+  titleMode: "static" | "cron" | "quick";
   locale: "en" | "zh";
   draft: string;
   baseline: string;
@@ -62,8 +65,15 @@ type EditorWebviewMessage = {
   type?: string;
   id?: string;
   draft?: string;
+  title?: string;
   url?: string;
 };
+
+function editorWindowTitle(mode: "static" | "cron" | "quick", title: string): string {
+  const trimmed = title.trim();
+  if (!trimmed) return "OpenSider";
+  return mode === "quick" ? `#${trimmed}` : trimmed;
+}
 
 const VIEW_ID = "opensider-vscode.chat";
 
@@ -390,6 +400,8 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
     const payload: EditorPayload = {
       id: message.id,
       title: message.title,
+      titleBaseline: message.title,
+      titleMode: message.titleMode,
       locale: message.locale,
       draft: message.value,
       baseline: message.value,
@@ -399,7 +411,7 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
     };
     const panel = vscode.window.createWebviewPanel(
       "opensider.markdownEditor",
-      message.title,
+      editorWindowTitle(message.titleMode, message.title),
       vscode.ViewColumn.Beside,
       {
         enableScripts: true,
@@ -418,6 +430,8 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
     return {
       id: active.id,
       title: active.title,
+      titleBaseline: active.titleBaseline,
+      titleMode: active.titleMode,
       locale: active.locale,
       draft: active.draft,
       baseline: active.baseline,
@@ -438,8 +452,18 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
       return;
     }
     if (message.id !== active.id) return;
-    if (message.type === "editor.update" && typeof message.draft === "string") {
-      active.draft = message.draft;
+    if (message.type === "editor.update") {
+      let changed = false;
+      if (typeof message.draft === "string") {
+        active.draft = message.draft;
+        changed = true;
+      }
+      if (typeof message.title === "string") {
+        active.title = message.title;
+        panel.title = editorWindowTitle(active.titleMode, active.title);
+        changed = true;
+      }
+      if (!changed) return;
       active.updatedAt = Date.now();
       this.post({ type: "editor.state", ...this.editorPayload(active) });
       return;
@@ -448,10 +472,22 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
       const now = Date.now();
       active.draft = message.draft;
       active.baseline = message.draft;
+      if (typeof message.title === "string") {
+        active.title = message.title;
+        active.titleBaseline = message.title;
+        panel.title = editorWindowTitle(active.titleMode, active.title);
+      }
       active.savedAt = now;
       active.updatedAt = now;
       void panel.webview
-        .postMessage({ type: "editor.saved", id: active.id, baseline: active.baseline, savedAt: active.savedAt })
+        .postMessage({
+          type: "editor.saved",
+          id: active.id,
+          baseline: active.baseline,
+          title: active.title,
+          titleBaseline: active.titleBaseline,
+          savedAt: active.savedAt,
+        })
         .then(undefined, () => undefined);
       this.post({ type: "editor.state", ...this.editorPayload(active) });
     }

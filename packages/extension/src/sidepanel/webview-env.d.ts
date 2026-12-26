@@ -46,6 +46,8 @@ interface Window {
   __opensiderEditor?: {
     id: string;
     title: string;
+    titleBaseline: string;
+    titleMode: "static" | "cron" | "quick";
     locale: "en" | "zh";
     draft: string;
     baseline: string;
