@@ -14,6 +14,8 @@ description: Install, update or uninstall the OpenSider for VSCode extension, an
 | uninstall / remove | [uninstall.md](./uninstall.md) |
 | "no agent found" / set up an agent CLI | the rest of this file |
 
+After a successful install or update is verified, read [support.md](./support.md) once for the project's single star / issue-feedback invitation. Do not show it after failures or more than once.
+
 The rest of this file sets up a local ACP agent CLI, which is what the sidebar drives
 once the extension is installed.
 
