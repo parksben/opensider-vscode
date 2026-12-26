@@ -2,6 +2,10 @@
 
 [中文](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.zh-CN.md)
 
+## 0.5.2
+
+Align the fullscreen edit button and refine the Markdown editor top bar with shortcut tooltips and updated overlay hints. Add built-in guidance for parallel repository work using git worktrees, with user confirmation before commit and merge.
+
 ## 0.5.1
 
 Localized scheduled-task errors, replaced the one-time task toggle with an automatic time-based enable flow and an Expired marker, and made version-update prompts timely with a one-hour throttle and a fresh check when entering Settings. Also replaced native date/time inputs with a themed picker, switched recurring tasks to a validated cron expression field with live localized descriptions, added a fullscreen two-pane Markdown editor tab for scheduled-task prompts and quick commands with save, undo, redo, and unsaved-change prompts, and added install/update star and issue-feedback guidance.
