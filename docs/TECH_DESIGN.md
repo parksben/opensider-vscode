@@ -192,3 +192,5 @@ Use a fixed persistence window reading the latest snapshot instead of cancelling
 - Extend `MainTab`/`isMainTab` with `feishuGroups`; append a divider + full-color `FeishuIcon` nav entry below Settings (`connectorsGroups` label); `Header` uses `connectorsGroups` for the title; `App` renders `FeishuGroupsPage` with connectors state/commands and refreshes groups on tab entry.
 - `FeishuGroupsPage` uses the connectors list layout (`max-w-[38rem]`, top `Search` filter + refresh, `OverlayScrollArea`, bordered panel cards) and owns the group response checkboxes + open/unbind actions; remove that section from `FeishuDetail`. Show `Users` lucide icon at 11px before the 10.5px human-member count. Update `connectorsRespondToAll` copy to `是否响应 @所有人` / `Respond to @all`.
 - NavRail divider spacing: `my-0.5` -> `my-1` (4px vertical margin, double the previous 2px).
+
+- `ChatPane`: for `messages.length === 0`, skip the thread viewport and make the composer wrapper a `flex-1` scroll area with inner `my-auto w-full`, rendering the greeting `<p>` above the shared composer stack; hide `awayFromBottom` when empty, remove `logoUrl` usage, and update `emptyHint` in both locales.

@@ -190,3 +190,5 @@
 - **Member count icon**: The number at the top-right of each group card is the human member count (excluding bots); place a users icon matching the number's font size before it.
 - **Group option copy**: Rename the first group option to "是否响应 @所有人".
 - **Nav divider spacing**: Increase the vertical margin around the divider above the Feishu group chats nav entry to 4px (double the previous 2px).
+
+- **Centered empty-session state**: When a new session has no messages, vertically center the greeting, composer, and footer actions (Agent/permission selectors, chat-in-Feishu) together in the content area instead of showing the old centered logo plus bottom-pinned composer. Use a Codex/Claude-like larger greeting: Chinese `今天一起做点什么？`, English `What shall we build today?`.
