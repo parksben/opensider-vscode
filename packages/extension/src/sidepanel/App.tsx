@@ -6,7 +6,11 @@ import type {
   AgentProgress,
   AttachmentItem,
   AutomationState,
+  ConnectorJournalEvent,
+  ConnectorOnboarding,
   ContextUsage,
+  DaemonStatus,
+  FeishuBinding,
   ExtToHost,
   HostToExt,
   HostStatusState,
@@ -26,6 +30,7 @@ import { ARCHIVE_CHECK_MS, ARCHIVE_REQUEST_TIMEOUT_MS, ARCHIVE_RETRY_MS, pickSes
 import { StateChunkSink } from "../state-transfer";
 import { ACTIVE_FILE_EVENT, connectSidebar, DETACH_EVENT, TERMINAL_EVENT, toggleDetached, WORKSPACE_EVENT } from "./bridge";
 import { changedFilesOf } from "./changed-files";
+import { openAgentLink } from "./open-link";
 import { checkpointRestoreTarget } from "./checkpoint";
 import type { ChatMessage, PermissionRequest, PlanPrompt, QuestionPrompt, TodoItem } from "./chat-types";
 import { AgentSetup } from "./components/AgentSetup";
@@ -35,6 +40,7 @@ import { CronHistoryPage } from "./components/AutomationHistoryPage";
 import { AutomationModal, type AutomationDialogState, type AutomationMeta, type AutomationRequester } from "./components/AutomationModal";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { AgentPage } from "./components/AgentPage";
+import { ConnectorsPage, type ConnectorsData } from "./components/ConnectorsPage";
 import { Header } from "./components/Header";
 import { NavRail } from "./components/NavRail";
 import { UpdateDialog } from "./components/UpdateDialog";
@@ -172,6 +178,12 @@ export function App() {
   const [automationDialog, setAutomationDialog] = useState<AutomationDialogState | null>(null);
   const [automationHistoryId, setAutomationHistoryId] = useState<string | null>(null);
   const automationPendingRef = useRef(new Map<string, (msg: HostToExt) => void>());
+  const [connectorsData, setConnectorsData] = useState<ConnectorsData | null>(null);
+  const connectorsDataRef = useRef<ConnectorsData | null>(null);
+  const connectorRequestsRef = useRef(
+    new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: number }>(),
+  );
+  const [feishuCreating, setFeishuCreating] = useState(false);
   const agentPendingRef = useRef(new Map<string, (msg: HostToExt) => void>());
   const [drawerPinned, setDrawerPinned] = useState(panelDetached);
   const [drawerOverlayOpen, setDrawerOverlayOpen] = useState(false);
@@ -380,6 +392,7 @@ export function App() {
   drawerPinnedRef.current = drawerPinned;
   selectedProviderRef.current = selectedProviderId;
   onboardingRef.current = onboardingCompleted;
+  connectorsDataRef.current = connectorsData;
 
   const currentOptionModelId = () => {
     const session = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
@@ -496,7 +509,7 @@ export function App() {
     const list = sessionsRef.current;
     const id = selectedIdRef.current || list[0]?.id;
     const session = list.find((item) => item.id === id);
-    if (!session) return;
+    if (!session || session.feishuMain) return;
     if (runningIdsRef.current.has(session.id)) return;
     const providerId = selectedProviderRef.current;
     const acpId = boundAcpId(session, providerId);
@@ -1252,6 +1265,244 @@ export function App() {
     settle(msg);
   };
 
+  const connectorCommand = (command: string, payload?: Record<string, unknown>) =>
+    new Promise<unknown>((resolve, reject) => {
+      if (statusRef.current === "missing" || statusRef.current === "error") {
+        reject(new Error(t(localeRef.current, "offlineSend")));
+        return;
+      }
+      const requestId = crypto.randomUUID();
+      const timer = window.setTimeout(() => {
+        connectorRequestsRef.current.delete(requestId);
+        reject(new Error(t(localeRef.current, "connectorsConnectFailed")));
+      }, 70_000);
+      connectorRequestsRef.current.set(requestId, { resolve, reject, timer });
+      sendRef.current({ type: "connectors.command", requestId, command, payload });
+    });
+
+  const journalMessageToChat = (event: ConnectorJournalEvent): ChatMessage | undefined => {
+    if (event.type !== "message" || !event.id || !event.role) return undefined;
+    const attachments: AttachmentItem[] = (event.attachments ?? []).map((item) => ({
+      path: item.path,
+      name: item.name,
+      kind: /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(item.path) ? "image" : "file",
+    }));
+    return {
+      id: event.id,
+      role: event.role,
+      content: [{ type: "text", text: event.text ?? "" }],
+      createdAt: new Date(event.createdAt ?? Date.now()),
+      attachments: attachments.length ? attachments : undefined,
+    };
+  };
+
+  const mergeJournalMessages = (existing: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] => {
+    const map = new Map(existing.map((item) => [item.id, item]));
+    for (const message of incoming) {
+      const current = map.get(message.id);
+      if (!current) {
+        map.set(message.id, message);
+        continue;
+      }
+      if (message.role === "assistant" && !current.content.some((part) => part.type === "text" && part.text.trim())) {
+        map.set(message.id, message);
+      }
+    }
+    return [...map.values()].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  };
+
+  const buildFeishuMainSession = (events: ConnectorJournalEvent[], previous?: Session): Session => {
+    const incoming = events
+      .map(journalMessageToChat)
+      .filter((item): item is ChatMessage => Boolean(item));
+    const messages = mergeJournalMessages(previous?.messages ?? [], incoming);
+    const first = messages[0]?.createdAt;
+    const last = messages[messages.length - 1]?.createdAt;
+    const base = previous ?? emptySession({ id: "feishu-main" });
+    return {
+      ...base,
+      id: "feishu-main",
+      feishuMain: true,
+      title: "",
+      pinnedAt: "9999-12-31T23:59:59.999Z",
+      acpSessionId: undefined,
+      acpByProvider: undefined,
+      createdAt: previous?.createdAt ?? (first ? first.toISOString() : new Date().toISOString()),
+      updatedAt: last ? last.toISOString() : (previous?.updatedAt ?? new Date().toISOString()),
+      messages,
+      todos: previous?.todos ?? [],
+    };
+  };
+
+  const adoptBinding = (binding: FeishuBinding) => {
+    if (!binding.sessionId || binding.sessionId === "feishu-main" || !binding.acpSessionId) return;
+    if (runningIdsRef.current.has(binding.sessionId)) return;
+    setSessions((current) =>
+      current.map((session) =>
+        session.id === binding.sessionId
+          ? bindAcpSession(session, binding.providerId || selectedProviderRef.current, binding.acpSessionId!)
+          : session,
+      ),
+    );
+  };
+
+  const handleConnectorsState = (msg: Extract<HostToExt, { type: "connectors.state" }>) => {
+    const next: ConnectorsData = {
+      views: msg.views ?? [],
+      secretBackend: msg.secretBackend,
+      feishu: msg.feishu ?? { bindings: [], state: null, enabled: false },
+      journals: msg.journals ?? {},
+      onboarding: msg.onboarding ?? null,
+      daemon: msg.daemon,
+    };
+    connectorsDataRef.current = next;
+    setConnectorsData(next);
+    for (const binding of next.feishu.bindings ?? []) adoptBinding(binding);
+    setSessions((current) => {
+      let list = [...current];
+      for (const [sessionId, events] of Object.entries(next.journals ?? {})) {
+        if (sessionId === "feishu-main") continue;
+        const index = list.findIndex((item) => item.id === sessionId);
+        if (index < 0) continue;
+        const session = list[index];
+        const incoming = events
+          .map(journalMessageToChat)
+          .filter((item): item is ChatMessage => Boolean(item));
+        const bindingEvent = [...events].reverse().find((event) => event.type === "binding" && event.acpSessionId);
+        let updated: Session = {
+          ...session,
+          messages: mergeJournalMessages(session.messages, incoming),
+        };
+        if (bindingEvent?.acpSessionId && !runningIdsRef.current.has(sessionId)) {
+          updated = bindAcpSession(
+            updated,
+            bindingEvent.providerId || selectedProviderRef.current,
+            bindingEvent.acpSessionId,
+          );
+        }
+        list[index] = updated;
+      }
+      if (next.feishu.enabled) {
+        const previousMain = list.find((item) => item.id === "feishu-main");
+        const main = buildFeishuMainSession(next.journals?.["feishu-main"] ?? [], previousMain);
+        list = [main, ...list.filter((item) => item.id !== "feishu-main")];
+      } else if (list.some((item) => item.id === "feishu-main")) {
+        list = list.filter((item) => item.id !== "feishu-main");
+        if (list.length === 0) list = [emptySession()];
+        if (selectedIdRef.current === "feishu-main") {
+          const fallback = list[0]?.id ?? "";
+          queueMicrotask(() => setSelectedId(fallback));
+        }
+      }
+      return list;
+    });
+  };
+
+  const appendFeishuJournalMessage = (sessionId: string, event: ConnectorJournalEvent) => {
+    const message = journalMessageToChat(event);
+    if (!message) return;
+    setSessions((current) => {
+      if (sessionId === "feishu-main") {
+        const existing = current.find((item) => item.id === "feishu-main");
+        const base = existing ?? buildFeishuMainSession([], undefined);
+        const updated: Session = {
+          ...base,
+          messages: mergeJournalMessages(base.messages, [message]),
+          updatedAt: message.createdAt.toISOString(),
+        };
+        return [updated, ...current.filter((item) => item.id !== "feishu-main")];
+      }
+      return current.map((session) =>
+        session.id === sessionId
+          ? {
+              ...session,
+              messages: mergeJournalMessages(session.messages, [message]),
+              updatedAt: message.createdAt.toISOString(),
+            }
+          : session,
+      );
+    });
+  };
+
+  const handleConnectorDaemonEvent = (event: string, payload: unknown) => {
+    const data = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+    if (event === "daemon.status") {
+      setConnectorsData((current) => (current ? { ...current, daemon: data as DaemonStatus } : current));
+      return;
+    }
+    if (event === "feishu.message") {
+      const sessionId = typeof data.sessionId === "string" ? data.sessionId : "";
+      const raw = data.message && typeof data.message === "object" ? (data.message as Record<string, unknown>) : undefined;
+      if (!sessionId || !raw) return;
+      appendFeishuJournalMessage(sessionId, {
+        type: "message",
+        id: typeof raw.id === "string" ? raw.id : undefined,
+        role: raw.role === "assistant" ? "assistant" : "user",
+        text: typeof raw.text === "string" ? raw.text : "",
+        attachments: Array.isArray(raw.attachments)
+          ? (raw.attachments as ConnectorJournalEvent["attachments"])
+          : undefined,
+        sender: typeof raw.sender === "string" ? raw.sender : undefined,
+        source: typeof raw.source === "string" ? raw.source : undefined,
+        createdAt: typeof raw.createdAt === "string" ? raw.createdAt : undefined,
+      });
+      return;
+    }
+    if (event === "feishu.busy") {
+      const sessionId = typeof data.sessionId === "string" ? data.sessionId : "";
+      if (!sessionId) return;
+      const busy = data.busy === true;
+      if (busy) {
+        if (!runningIdsRef.current.has(sessionId)) beginTurn(sessionId);
+      } else if (runningIdsRef.current.has(sessionId)) {
+        finishTurn(sessionId);
+      }
+      return;
+    }
+    if (event === "feishu.binding") {
+      const binding = data.binding as FeishuBinding | undefined;
+      if (!binding?.chatId) return;
+      setConnectorsData((current) => {
+        if (!current) return current;
+        const bindings = [...current.feishu.bindings.filter((item) => item.chatId !== binding.chatId), binding];
+        return { ...current, feishu: { ...current.feishu, bindings } };
+      });
+      adoptBinding(binding);
+      return;
+    }
+    if (event === "feishu.bindings") {
+      const bindings = Array.isArray(data.bindings) ? (data.bindings as FeishuBinding[]) : [];
+      setConnectorsData((current) =>
+        current ? { ...current, feishu: { ...current.feishu, bindings } } : current,
+      );
+      bindings.forEach(adoptBinding);
+      return;
+    }
+    if (event === "feishu.binding.removed") {
+      const chatId = typeof data.chatId === "string" ? data.chatId : "";
+      const sessionId = typeof data.sessionId === "string" ? data.sessionId : "";
+      setConnectorsData((current) =>
+        current
+          ? {
+              ...current,
+              feishu: {
+                ...current.feishu,
+                bindings: current.feishu.bindings.filter((item) => item.chatId !== chatId),
+              },
+            }
+          : current,
+      );
+      if (data.clearSession === true && sessionId && sessionId !== "feishu-main") {
+        setSessions((current) => {
+          const next = current.filter((item) => item.id !== sessionId);
+          if (next.length === 0) return [emptySession()];
+          if (selectedIdRef.current === sessionId) queueMicrotask(() => setSelectedId(next[0].id));
+          return next;
+        });
+      }
+    }
+  };
+
   const handleHost = (msg: HostToExt) => {
     if (msg.type !== "update" && streamBatchRef.current.size) flushStreamBatch();
     if (msg.type === "permissions.report") {
@@ -1263,6 +1514,34 @@ export function App() {
     }
     if (msg.type === "title.generated") {
       settleTitleRequest(msg.requestId, msg.title);
+      return;
+    }
+    if (msg.type === "connectors.state") {
+      handleConnectorsState(msg);
+      return;
+    }
+    if (msg.type === "connectors.onboarding") {
+      const onboarding = msg.onboarding;
+      setConnectorsData((current) => (current ? { ...current, onboarding } : current));
+      return;
+    }
+    if (msg.type === "connectors.actionResult") {
+      if (!msg.requestId) return;
+      const pending = connectorRequestsRef.current.get(msg.requestId);
+      if (!pending) return;
+      window.clearTimeout(pending.timer);
+      connectorRequestsRef.current.delete(msg.requestId);
+      if (msg.ok) {
+        pending.resolve(msg.data);
+      } else {
+        const error = new Error(msg.error || t(localeRef.current, "connectorsConnectFailed"));
+        if (msg.command === "feishu.mainPrompt") setError(error.message);
+        pending.reject(error);
+      }
+      return;
+    }
+    if (msg.type === "connectors.daemonEvent") {
+      handleConnectorDaemonEvent(msg.event, msg.payload);
       return;
     }
     if (msg.type === "skills") {
@@ -1336,6 +1615,7 @@ export function App() {
       if (msg.providerId) connectedProviderRef.current = msg.providerId;
       // 面板一挂上就把 skill 列表要一份（Host 侧有 5 分钟缓存，不会真去扫）。
       sendRef.current({ type: "skills.refresh" });
+      void connectorCommand("state").catch(() => undefined);
       return;
     }
     if (msg.type === "release") {
@@ -1926,6 +2206,28 @@ export function App() {
   const handleHostRef = useRef(handleHost);
   handleHostRef.current = handleHost;
 
+  useEffect(() => {
+    if (!hydrated) return;
+    void connectorCommand("state").catch(() => undefined);
+  }, [hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    sendRef.current({
+      type: "connectors.command",
+      command: "clientConfig",
+      payload: { providerId: selectedProviderId, modelId: selectedModelId },
+    });
+  }, [hydrated, selectedProviderId, selectedModelId]);
+
+  useEffect(() => {
+    if (activeTab !== "connectors") return;
+    void connectorCommand("state").catch(() => undefined);
+    if (connectorsDataRef.current?.feishu.enabled) {
+      void connectorCommand("feishu.refreshGroups").catch(() => undefined);
+    }
+  }, [activeTab]);
+
   useEffect(() => () => {
     cancelAnimationFrame(streamBatchFrameRef.current);
     window.clearTimeout(streamBatchTimerRef.current);
@@ -2295,6 +2597,7 @@ export function App() {
   useEffect(() => {
     if (!hydrated || status !== "ready") return;
     for (const session of sessions) {
+      if (session.feishuMain) continue;
       const decision = titleRequestDecision(session, session.messages, {
         job: titleJobsRef.current.get(session.id),
         formatText: formatTitleText,
@@ -2384,6 +2687,35 @@ export function App() {
       );
     } else {
       updateSessionMessages(localId, (current) => [...current, user]);
+    }
+    if (session?.feishuMain) {
+      if (!connectorsDataRef.current?.feishu.enabled) {
+        setError(t(localeRef.current, "connectorsFeishuUnavailable"));
+        return;
+      }
+      if (statusRef.current === "missing" || statusRef.current === "error") {
+        setError(t(localeRef.current, "offlineSend"));
+        return;
+      }
+      const appended = attachments.length
+        ? `\n\n${attachments.map((item) => `- ${item.path} (${item.name})`).join("\n")}`
+        : "";
+      const promptText = `${text}${appended}`.trim();
+      if (!promptText) return;
+      if (!runningIdsRef.current.has(localId)) beginTurn(localId);
+      setError(undefined);
+      void connectorCommand("feishu.mainPrompt", {
+        text: promptText,
+        messageId: user.id,
+        providerId: selectedProviderRef.current,
+        modelId: selectedModelRef.current,
+        cwd: "",
+      }).catch((err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err);
+        setError(message);
+        if (runningIdsRef.current.has(localId)) finishTurn(localId);
+      });
+      return;
     }
     if (statusRef.current !== "ready") {
       setError(t(localeRef.current, "offlineSend"));
@@ -2906,7 +3238,7 @@ export function App() {
     setSelectedId(id);
     if (!drawerPinnedRef.current) closeSessionDrawer();
     const session = sessionsRef.current.find((item) => item.id === id);
-    if (!session) return;
+    if (!session || session.feishuMain) return;
     if (runningIdsRef.current.has(id)) return;
     const acpId = boundAcpId(session, selectedProviderRef.current);
     if (acpId) {
@@ -2923,6 +3255,7 @@ export function App() {
   };
 
   const renameSession = (id: string, title: string) => {
+    if (sessionsRef.current.find((item) => item.id === id)?.feishuMain) return;
     const next = title.trim();
     const placeholder = isPlaceholderTitle(next);
     cancelTitleJob(id);
@@ -2966,6 +3299,22 @@ export function App() {
 
   const deleteSession = (id: string) => {
     const doomed = sessionsRef.current.find((session) => session.id === id);
+    if (doomed?.feishuMain) return;
+    const binding = connectorsDataRef.current?.feishu.bindings.find((item) => item.sessionId === id);
+    if (binding) {
+      setConnectorsData((current) =>
+        current
+          ? {
+              ...current,
+              feishu: {
+                ...current.feishu,
+                bindings: current.feishu.bindings.filter((item) => item.chatId !== binding.chatId),
+              },
+            }
+          : current,
+      );
+      void connectorCommand("feishu.unbind", { sessionId: id, chatId: binding.chatId }).catch(() => undefined);
+    }
     if (doomed && runningIdsRef.current.has(id)) {
       if (doomed.acpSessionId) sendRef.current({ type: "cancel", sessionId: doomed.acpSessionId });
       finishTurn(id);
@@ -2980,13 +3329,17 @@ export function App() {
     // tombstone is what stops its next mirror from handing the session back.
     setDeletedSessions((current) => ({ ...current, [id]: new Date().toISOString() }));
     const remaining = sessionsRef.current.filter((session) => session.id !== id);
-    if (remaining.length > 0) {
+    if (remaining.some((session) => !session.feishuMain)) {
       setSessions(remaining);
-      if (selectedIdRef.current === id) switchSession(remaining[0].id);
+      if (selectedIdRef.current === id) {
+        const next = remaining.find((session) => !session.feishuMain);
+        if (next) switchSession(next.id);
+      }
       return;
     }
     const created = emptySession();
-    setSessions([created]);
+    const main = remaining.find((session) => session.feishuMain);
+    setSessions(main ? [main, created] : [created]);
     setSelectedId(created.id);
     if (statusRef.current === "ready") {
       requestSession("new", created.id);
@@ -2995,7 +3348,11 @@ export function App() {
 
   const newSession = () => {
     const created = emptySession();
-    setSessions((current) => [created, ...current]);
+    setSessions((current) => [
+      ...current.filter((session) => session.feishuMain),
+      created,
+      ...current.filter((session) => !session.feishuMain),
+    ]);
     setSelectedId(created.id);
     if (statusRef.current === "ready") {
       requestSession("new", created.id);
@@ -3003,6 +3360,7 @@ export function App() {
   };
 
   const pinSession = (id: string) => {
+    if (sessionsRef.current.find((item) => item.id === id)?.feishuMain) return;
     patchSession(id, (session) =>
       session.archivedAt
         ? session
@@ -3017,7 +3375,7 @@ export function App() {
 
   const forkFromMessage = (messageId: string) => {
     const source = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
-    if (!source) return;
+    if (!source || source.feishuMain) return;
     const index = source.messages.findIndex((message) => message.id === messageId);
     if (index < 0) return;
     const sliced = source.messages.slice(0, index + 1).map((message) => ({
@@ -3033,7 +3391,11 @@ export function App() {
       titleManual: source.titleManual,
       pendingForkContext: atTip ? undefined : buildForkContext(sliced),
     });
-    setSessions((current) => [created, ...current]);
+    setSessions((current) => [
+      ...current.filter((session) => session.feishuMain),
+      created,
+      ...current.filter((session) => !session.feishuMain),
+    ]);
     setSelectedId(created.id);
     setActiveTab("sessions");
     if (statusRef.current !== "ready") return;
@@ -3080,7 +3442,7 @@ export function App() {
   const regenerateFromMessage = (messageId: string) => {
     if (sessionBusy(selectedIdRef.current)) return;
     const source = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
-    if (!source) return;
+    if (!source || source.feishuMain) return;
     const assistantIndex = source.messages.findIndex((message) => message.id === messageId);
     if (assistantIndex < 0 || source.messages[assistantIndex]?.role !== "assistant") return;
     let userIndex = -1;
@@ -3097,7 +3459,7 @@ export function App() {
   const reviseFromMessage = (messageId: string, text: string, attachments: AttachmentItem[]) => {
     if (sessionBusy(selectedIdRef.current)) return;
     const source = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
-    if (!source) return;
+    if (!source || source.feishuMain) return;
     const userIndex = source.messages.findIndex((message) => message.id === messageId);
     if (userIndex < 0 || source.messages[userIndex]?.role !== "user") return;
     const previous = source.messages[userIndex];
@@ -3110,7 +3472,7 @@ export function App() {
 
   const restoreCheckpointFromMessage = (messageId: string) => {
     const source = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
-    if (!source) return false;
+    if (!source || source.feishuMain) return false;
     const target = checkpointRestoreTarget(source.messages, messageId);
     if (!target) return false;
     const { prior } = target;
@@ -3158,6 +3520,46 @@ export function App() {
     host: displayVersion(release?.version),
     latest: displayVersion(release?.latest),
   };
+  const openExternalUrl = (url: string) => {
+    if (url) openAgentLink(url);
+  };
+
+  const selectedBinding = connectorsData?.feishu.bindings.find((item) => item.sessionId === selected.id);
+
+  const handleFeishuChat = async () => {
+    if (!selected || selected.feishuMain || !connectorsDataRef.current?.feishu.enabled) return;
+    if (selectedBinding) {
+      openExternalUrl(
+        `https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(selectedBinding.chatId)}`,
+      );
+      return;
+    }
+    setFeishuCreating(true);
+    setError(undefined);
+    try {
+      const data = (await connectorCommand("feishu.createGroup", {
+        sessionId: selected.id,
+        title: selected.title || t(locale, "untitled"),
+        cwd: "",
+        providerId: selectedProviderId,
+        modelId: selectedModelId,
+        acpSessionId: selected.acpSessionId,
+        acpSessionProvider: selectedProviderId,
+        origin: "session",
+      })) as { appLink?: string; chatId?: string } | undefined;
+      const url =
+        data?.appLink ||
+        (data?.chatId
+          ? `https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(data.chatId)}`
+          : "");
+      if (url) openExternalUrl(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t(locale, "connectorsGroupCreateFailed"));
+    } finally {
+      setFeishuCreating(false);
+    }
+  };
+
   const scanning = !sawAgents && status !== "idle" && status !== "ready" && status !== "connecting";
   const automationHistoryJob = automationHistoryId
     ? automation.crons.find((entry) => entry.id === automationHistoryId)
@@ -3207,7 +3609,7 @@ export function App() {
           status={status}
           error={error}
           progress={progress}
-          sessionTitle={selected.title}
+          sessionTitle={selected.feishuMain ? t(locale, "feishuMainTitle") : selected.title}
           count={
             activeTab === "crons"
               ? automation.crons.length
@@ -3217,6 +3619,16 @@ export function App() {
           }
           drawerPinned={drawerPinned}
           detailHeader={automationHistoryHeader}
+          feishuChat={
+            activeTab === "sessions" && selected && !selected.feishuMain && connectorsData?.feishu.enabled
+              ? {
+                  label: t(locale, "connectorsOpenInFeishu"),
+                  active: Boolean(selectedBinding),
+                  busy: feishuCreating,
+                  onChat: () => void handleFeishuChat(),
+                }
+              : undefined
+          }
           onRetry={retryConnection}
           onToggleDrawerMode={activeTab === "sessions" ? toggleDrawerMode : undefined}
         />
@@ -3446,6 +3858,15 @@ export function App() {
                 onOpen={(id) => setAutomationDialog({ kind: "quick", id })}
               />
             </div>
+          ) : null}
+          {activeTab === "connectors" ? (
+            <ConnectorsPage
+              locale={locale}
+              data={connectorsData}
+              hostReady={status === "ready" || status === "idle" || status === "starting"}
+              onCommand={connectorCommand}
+              onOpenUrl={openExternalUrl}
+            />
           ) : null}
           {activeTab === "agent" ? (
             <AgentPage

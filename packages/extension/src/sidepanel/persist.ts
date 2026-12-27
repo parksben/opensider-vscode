@@ -55,6 +55,8 @@ export type StoredMessage = {
 
 export type Session = {
   id: string;
+  /** Virtual top session backed by the Feishu connector daemon. */
+  feishuMain?: boolean;
   acpSessionId?: string;
   acpByProvider?: Record<string, string>;
   /** 这条会话在每个 Agent 下选的模型（会话 × Agent 粒度，见「模型选择」）。 */
@@ -142,7 +144,7 @@ export function autoQuestionAnswers(
   });
 }
 
-export type MainTab = "sessions" | "crons" | "quicks" | "agent" | "settings";
+export type MainTab = "sessions" | "crons" | "quicks" | "agent" | "connectors" | "settings";
 
 export function isMainTab(value: unknown): value is MainTab {
   return (
@@ -150,6 +152,7 @@ export function isMainTab(value: unknown): value is MainTab {
     value === "crons" ||
     value === "quicks" ||
     value === "agent" ||
+    value === "connectors" ||
     value === "settings"
   );
 }
