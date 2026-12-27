@@ -237,3 +237,8 @@
 
 - **Create a session when an external group starts chatting**: For group chats not created by OpenSider where the bot has no ownership (created by other users or the user themselves), once the bot receives messages and chats there, automatically create a matching OpenSider session named after the group (fixed session id derived from the Feishu `chat_id`); messages and future history belong to that session, and it is restored from journals even when chats happen while the panel is closed.
 - **Prefix user messages with the sender name**: In external group sessions (including messages from other members when "Respond to other users" is enabled), render user messages with the sender display name prefix (`Name: content`) to make multi-user history easy to follow; OpenSider-created/bridged groups and the Feishu main session keep their existing rendering without the extra prefix.
+
+## Navigation rail quick and connector icon replacements (2026-12-28 continued)
+
+- **Replace the quick commands icon**: Swap the QR-like quick-command rail icon for a lightning icon from the same iconfont style (#45168319 `基础图标-极速`), keeping its size, active state and tooltip unchanged.
+- **Replace the connectors icon**: Swap the plug rail icon for a connected-nodes icon from the same iconfont style (#45168744 `设备与通讯-链接`) to express linking multiple external services; keep the primary `currentColor` + accent `var(--brass)` palette so it matches the other rail icons and Feishu entry.
