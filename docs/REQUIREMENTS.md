@@ -213,3 +213,9 @@
 ## Compact Feishu footer button label (2026-12-28 continued)
 
 - **Shorten "在飞书中聊天" to "飞书聊天"**: Change the footer action bar's Feishu entry label to "飞书聊天" while keeping the icon, icon-only narrow mode and tooltip behavior unchanged; leave other Feishu copy surfaces (notice title, group card action) unchanged.
+
+## Feishu connector uses wrapped lark-cli first (2026-12-28 continued)
+
+- **Always operate Feishu through the connector's wrapped lark-cli**: The Agent must run every Feishu action via the official `lark-cli` through the OpenSider connector wrapper — never curl/raw HTTP or `connectors request feishu` OpenAPI — following `+shortcuts` > typed commands > `lark-cli api` escape hatch.
+- **Check CLI capabilities before answering**: Before claiming an operation is unsupported, inspect `lark-cli <domain> --help`, `lark-cli skills list/read`, and `lark-cli schema`; treat lark-cli help/skills as the source of truth over OpenAPI memory.
+- **Add chat operation guidance**: List common chat/message shortcuts (`+chat-list`, `+chat-search`, `+chat-members-list`, `+chat-update`, `+messages-send`); group dissolve/delete has no built-in shortcut, so confirm with the user then use `lark-cli api DELETE /open-apis/im/v1/chats/<chat_id> --as bot`, and remove the old Feishu REST fallback copy.
