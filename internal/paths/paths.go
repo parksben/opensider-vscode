@@ -157,6 +157,28 @@ func WorkspaceUIStatePath() string {
 	return filepath.Join(dir, "ui-state.json")
 }
 
+// SessionControlRoot is the root for session command/result files. In VS Code it is the
+// active workspace bucket (falling back to SidebarHome when no workspace is known);
+// Agent-launched CLIs inherit OPENSIDER_SESSION_CONTROL_DIR set by the Host.
+func SessionControlRoot() string {
+	if dir := strings.TrimSpace(os.Getenv("OPENSIDER_SESSION_CONTROL_DIR")); dir != "" {
+		return dir
+	}
+	if dir := WorkspaceStateDir(); dir != "" {
+		return dir
+	}
+	return SidebarHome()
+}
+
+func SessionControlRoots() []string {
+	primary := SessionControlRoot()
+	global := SidebarHome()
+	if primary == global || strings.TrimSpace(primary) == "" {
+		return []string{global}
+	}
+	return []string{primary, global}
+}
+
 // WorkspaceMetaPath records which workspace a bucket belongs to, so the hashed directory
 // name is not the only way to tell.
 func WorkspaceMetaPath() string {

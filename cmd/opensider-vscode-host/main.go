@@ -7,6 +7,7 @@ import (
 	"opensidervscode/internal/automation"
 	"opensidervscode/internal/connectors"
 	"opensidervscode/internal/host"
+	"opensidervscode/internal/sessionctl"
 	"opensidervscode/internal/sysperm"
 )
 
@@ -28,6 +29,9 @@ func main() {
 	}
 	if len(raw) > 0 && raw[0] == "connectors" {
 		os.Exit(connectors.RunCLI(raw[1:]))
+	}
+	if len(raw) > 0 && raw[0] == "sessions" {
+		os.Exit(sessionctl.RunCLI(raw[1:]))
 	}
 	host.Run()
 }

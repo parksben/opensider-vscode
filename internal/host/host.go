@@ -25,6 +25,7 @@ import (
 	"opensidervscode/internal/protocol"
 	"opensidervscode/internal/release"
 	"opensidervscode/internal/sessioncfg"
+	"opensidervscode/internal/sessionctl"
 	"opensidervscode/internal/skills"
 	"opensidervscode/internal/sysperm"
 	"opensidervscode/internal/uistate"
@@ -108,6 +109,9 @@ type Host struct {
 	connectorOnboarding       map[string]any
 	connectorOnboardingCancel context.CancelFunc
 	connectorClientConfig     map[string]string
+
+	sessionCmdMu sync.Mutex
+	sessionCmds  map[string]chan sessionctl.Result
 }
 
 // editorWindow is the VS Code window this sidebar lives in. Zero value means the
@@ -147,6 +151,7 @@ func (h *Host) main() {
 	go h.scanAndIdle()
 	go h.pollRelease()
 	go h.initAutomation()
+	h.startSessionCommands()
 }
 
 // pollRelease asks GitHub every half hour and announces fresh results; the panel
@@ -702,7 +707,7 @@ func (h *Host) attachClient(runtime *acpRuntime) error {
 		Command: agent.Command,
 		Args:    agent.Args,
 		Cwd:     paths.WorkspaceDir(),
-		Env:     mergeWindowEnv(agent.Profile.Env, win),
+		Env:     mergeWindowEnv(sessionControlEnv(agent.Profile.Env), win),
 		Auth:    agent.Profile.Auth,
 		Profile: agent.Profile,
 	}, acp.Handlers{
@@ -989,6 +994,9 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 	switch typ {
 	case "ui.state.set":
 		h.acceptStateSet(msg)
+		return nil
+	case "sessions.commandResult":
+		h.resolveSessionCommand(msg)
 		return nil
 	case "session.archive":
 		// 归档：先确认正文真的在磁盘上，再把正文从索引里摘掉（见 uistate.ArchiveSessions）。
