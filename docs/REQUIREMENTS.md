@@ -189,3 +189,4 @@
 - **Standalone Feishu group chats page**: Extract Feishu group management from the connector detail into a top-level page at the same level as Connectors. Place its entry below Settings in the nav rail, separated by a divider (showing connector-extension capability), using the full-color Feishu icon. The page has a top name filter plus refresh action and a list of bound Feishu group cards matching the visual style of other list pages.
 - **Member count icon**: The number at the top-right of each group card is the human member count (excluding bots); place a users icon matching the number's font size before it.
 - **Group option copy**: Rename the first group option to "是否响应 @所有人".
+- **Nav divider spacing**: Increase the vertical margin around the divider above the Feishu group chats nav entry to 4px (double the previous 2px).
