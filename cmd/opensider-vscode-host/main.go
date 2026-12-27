@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 
 	"opensidervscode/internal/automation"
+	"opensidervscode/internal/connectors"
 	"opensidervscode/internal/host"
 	"opensidervscode/internal/sysperm"
 )
@@ -24,6 +25,9 @@ func main() {
 	}
 	if len(raw) > 0 && raw[0] == "automation" {
 		os.Exit(automation.RunCLI(raw[1:]))
+	}
+	if len(raw) > 0 && raw[0] == "connectors" {
+		os.Exit(connectors.RunCLI(raw[1:]))
 	}
 	host.Run()
 }

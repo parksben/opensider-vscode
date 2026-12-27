@@ -1,6 +1,7 @@
 package host
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"opensidervscode/internal/acp"
+	"opensidervscode/internal/connectors"
 	"opensidervscode/internal/detect"
 	"opensidervscode/internal/install"
 	"opensidervscode/internal/log"
@@ -96,6 +98,16 @@ type Host struct {
 	// editorWindow 是侧栏所在的 VS Code 窗口。连接 Agent 时写进子进程环境，
 	// 每条 prompt 再带一份，避免 Playwright 之类的调用开到别的窗口。
 	editorWindow editorWindow
+
+	connectorStore            *connectors.Store
+	connectorMu               sync.Mutex
+	connectorCtx              context.Context
+	connectorCancel           context.CancelFunc
+	connectorDaemon           *connectors.IPCClient
+	connectorDaemonStatus     map[string]any
+	connectorOnboarding       map[string]any
+	connectorOnboardingCancel context.CancelFunc
+	connectorClientConfig     map[string]string
 }
 
 // editorWindow is the VS Code window this sidebar lives in. Zero value means the
@@ -119,6 +131,7 @@ func Run() {
 	h.io = native.New(func(msg map[string]any) {
 		go h.handleExt(msg)
 	})
+	h.initConnectorRuntime()
 	h.main()
 	<-h.io.Done
 	h.mu.Lock()
@@ -230,6 +243,9 @@ func resolvedFromInfos(infos []protocol.AgentInfo) []detect.ResolvedAgent {
 }
 
 func (h *Host) send(msg any) {
+	if h.io == nil {
+		return
+	}
 	h.io.Send(msg)
 }
 
@@ -980,6 +996,8 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 	case "session.restore":
 		h.restoreSessionBody(str(msg["requestId"]), str(msg["id"]))
 		return nil
+	case "connectors.command":
+		return h.handleConnectorCommand(msg)
 	case "automation.list":
 		h.handleAutomationList(msg)
 		return nil
@@ -1434,7 +1452,8 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 		skillPrefix += "\n\n"
 	}
 	permissionHint := h.permissionPromptHint()
-	stop, err := runtime.client.Prompt(skillPrefix + automationPromptPreamble() + worktreePromptPreamble() + windowBlock + currentFile + prefix + permissionHint + str(msg["text"]))
+	connectorPreamble := h.connectorPromptPreamble()
+	stop, err := runtime.client.Prompt(skillPrefix + connectorPreamble + automationPromptPreamble() + worktreePromptPreamble() + windowBlock + currentFile + prefix + permissionHint + str(msg["text"]))
 	interrupted, done := h.endPrompt(runtime)
 	if done != nil {
 		close(done)
