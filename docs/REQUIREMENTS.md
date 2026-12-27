@@ -178,3 +178,8 @@
 ## Feishu group owner on creation (2026-12-28 continued)
 
 - **Make the user the Feishu group owner**: When Agent flow or "Chat in Feishu"/session management creates a group, the create request must set the authorized user as group owner while keeping the creating bot as group manager, so the user can manage or dissolve the group in Feishu. Existing bound groups remain unchanged.
+
+## Feishu group settings layout and other-user access (2026-12-28 continued)
+
+- **Group settings layout**: Put each Feishu group checkbox before its label; align the "Open in Feishu" and "Disconnect" action buttons to the right.
+- **Respond to other users**: Add a per-group "是否响应其他用户" setting, unchecked by default (including existing bindings). When off, non-owner human members mentioning the bot do not trigger an Agent task; the bot replies "您当前无权与机器人聊天，如需开通请联系 {name}", where `{name}` is the authorized owner's Feishu name (fallback `管理员`). When on, other human members can chat with the bot normally.

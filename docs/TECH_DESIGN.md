@@ -181,3 +181,8 @@ Use a fixed persistence window reading the latest snapshot instead of cancelling
 ## Feishu group owner on creation (2026-12-28 continued)
 
 - `CreateChat` adds `--owner <owner open_id>` alongside `--users <owner open_id>` and keeps `--set-bot-manager`, so `POST /open-apis/im/v1/chats` uses the authorized user as `owner_id` and the bot as manager. Extend the daemon integration test to assert the flags; existing bindings stay unchanged.
+
+## Other-user access toggle and Feishu group card layout (2026-12-28 continued)
+
+- Add `respondToOthers` to `FeishuBinding` (Go + TS shared type), zero-value false; add daemon IPC `feishu.respondToOthers` + Host forwarding and broadcast updated binding. `handleGroupMessage` resolves owner open_id/name from connector config/state; for a non-owner sender when `respondToOthers` is false, return before reaction/task (send plain-text denial only when bot is explicitly mentioned, fallback `管理员`); owner/unknown owner/empty sender stay allowed. Add Go tests for the rule, denial text and an integration case verifying SendText + no queued task.
+- In `ConnectorsPage`, render checkboxes before labels and add `justify-end` to the action row; add i18n key `connectorsRespondToOthers`; set `respondToOthers: false` in fallback binding.
