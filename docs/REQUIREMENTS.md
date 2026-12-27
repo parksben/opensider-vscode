@@ -194,3 +194,4 @@
 - **Centered empty-session state**: When a new session has no messages, vertically center the greeting, composer, and footer actions (Agent/permission selectors, chat-in-Feishu) together in the content area instead of showing the old centered logo plus bottom-pinned composer. Use a Codex/Claude-like larger greeting: Chinese `今天一起做点什么？`, English `What shall we build today?`.
 - **Quick command placeholder hint**: Extend the composer placeholder with `输入#使用快捷指令` / `Type # to use a quick command`, following the existing `@` / `/` hint style.
 - **Header title centered on the row**: Center the header title relative to the full row (not shifted by unequal side control widths), ellipsize long titles on one line, and keep at least 24px spacing from side buttons.
+- **Empty-state greeting spacing**: Increase the gap between the empty-session greeting and composer from 16px to 24px.
