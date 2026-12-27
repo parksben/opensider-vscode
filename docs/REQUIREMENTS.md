@@ -205,3 +205,7 @@
 ## Navigation rail two-tone icon optical size (2026-12-28 continued)
 
 - **Match the Feishu icon's visible size**: The six two-tone nav icons rendered smaller than the bottom Feishu icon because the iconfont artwork occupies only ~65% of its viewBox; increase their rendered size to 28px so their visible glyphs match the 18px full-bleed Feishu mark while keeping the 36px buttons and rail width unchanged.
+
+## Group settings page copy (2026-12-28 continued)
+
+- **Rename page title and entry tooltip to "群聊设置"**: Change the Feishu group chats page header title and its nav rail entry tooltip/aria copy from "飞书群聊" to "群聊设置", with the English copy changed to "Group chat settings"; leave other Feishu-related in-page messages unchanged.
