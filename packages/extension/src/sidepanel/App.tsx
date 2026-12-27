@@ -1623,7 +1623,9 @@ export function App() {
         const fallbackKey =
           msg.command === "feishu.createGroup"
             ? "connectorsGroupCreateFailed"
-            : msg.command === "feishu.mainPrompt"
+            : msg.command === "feishu.dissolve"
+              ? "connectorsDissolveFailed"
+              : msg.command === "feishu.mainPrompt"
               ? "connectorsMainSendFailed"
               : msg.command === "save"
                 ? "connectorsSaveFailed"
