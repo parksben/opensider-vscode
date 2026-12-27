@@ -2,7 +2,7 @@ import { redo, undo } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
 import { EditorView } from "@codemirror/view";
 import CodeMirror from "@uiw/react-codemirror";
-import { Redo2, Save, Undo2 } from "lucide-react";
+import { Pencil, Redo2, Save, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { automationText, validateEditorTitle } from "../sidepanel/automation-copy";
@@ -124,6 +124,7 @@ export function EditorPage() {
   const [title, setTitle] = useState(boot?.title ?? "");
   const [titleBaseline, setTitleBaseline] = useState(boot?.titleBaseline ?? boot?.title ?? "");
   const [savedAt, setSavedAt] = useState(boot?.savedAt ?? 0);
+  const [editingTitle, setEditingTitle] = useState(false);
 
   const sessionRef = useRef<EditorSession | null>(session);
   const docRef = useRef(boot?.draft ?? "");
@@ -132,10 +133,19 @@ export function EditorPage() {
   const titleBaselineRef = useRef(boot?.titleBaseline ?? boot?.title ?? "");
   const savedAtRef = useRef(boot?.savedAt ?? 0);
   const viewRef = useRef<EditorView | null>(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (session) document.title = editorDocumentTitle(session.titleMode, session.title);
   }, [session]);
+
+  useEffect(() => {
+    if (!editingTitle) return;
+    const input = titleInputRef.current;
+    if (!input) return;
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }, [editingTitle]);
 
   const handleChange = useCallback((value: string) => {
     docRef.current = value;
@@ -280,27 +290,52 @@ export function EditorPage() {
       <header className="editor-topbar">
         <div className="editor-summary">
           <div className="editor-title-block">
-            <div className={`editor-title-field ${titleError ? "editor-title-field--invalid" : ""}`}>
-              {session.titleMode === "quick" ? (
-                <span className="editor-title-prefix" aria-hidden>
-                  #
-                </span>
+            <div className="editor-title-row">
+              <div className={`editor-title-field ${titleError ? "editor-title-field--invalid" : ""}`}>
+                {session.titleMode === "quick" ? (
+                  <span className="editor-title-prefix" aria-hidden>
+                    #
+                  </span>
+                ) : null}
+                {session.titleMode === "static" ? (
+                  <span className="editor-title" title={session.title}>
+                    {session.title}
+                  </span>
+                ) : editingTitle ? (
+                  <input
+                    ref={titleInputRef}
+                    className="editor-title-input"
+                    value={title}
+                    onChange={(event) => handleTitleChange(event.target.value)}
+                    onBlur={() => setEditingTitle(false)}
+                    onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing) return;
+                      if (event.key !== "Enter") return;
+                      event.preventDefault();
+                      event.currentTarget.blur();
+                    }}
+                    placeholder={text.name}
+                    aria-label={text.name}
+                    aria-invalid={Boolean(titleError)}
+                    spellCheck={false}
+                  />
+                ) : (
+                  <span className="editor-title" title={title}>
+                    {title}
+                  </span>
+                )}
+              </div>
+              {session.titleMode !== "static" && !editingTitle ? (
+                <RippleButton
+                  hoverBg={false}
+                  className="editor-title-edit"
+                  aria-label={text.edit}
+                  title={text.edit}
+                  onClick={() => setEditingTitle(true)}
+                >
+                  <Pencil size={13} aria-hidden />
+                </RippleButton>
               ) : null}
-              {session.titleMode === "static" ? (
-                <span className="editor-title" title={session.title}>
-                  {session.title}
-                </span>
-              ) : (
-                <input
-                  className="editor-title-input"
-                  value={title}
-                  onChange={(event) => handleTitleChange(event.target.value)}
-                  placeholder={text.name}
-                  aria-label={text.name}
-                  aria-invalid={Boolean(titleError)}
-                  spellCheck={false}
-                />
-              )}
             </div>
             {titleError ? <span className="editor-title-error">{titleError}</span> : null}
           </div>

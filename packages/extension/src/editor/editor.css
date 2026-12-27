@@ -42,6 +42,13 @@ body,
   gap: 2px;
 }
 
+.editor-title-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+}
+
 .editor-title-field {
   display: flex;
   min-width: 0;
@@ -83,7 +90,7 @@ body,
 }
 
 .editor-title-input {
-  width: clamp(140px, 30vw, 360px);
+  width: clamp(120px, 20vw, 220px);
   min-width: 0;
   border: 0;
   outline: none;
@@ -130,6 +137,33 @@ body,
 /* 5px flex gap + 19px = 24px between the status label and Undo. */
 .editor-actions .editor-status {
   margin-right: 19px;
+}
+
+.editor-title-edit {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  color: var(--text);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    background-color 120ms ease,
+    opacity 120ms ease;
+}
+
+.editor-title-edit:hover {
+  background: var(--hover);
+}
+
+.editor-topbar:hover .editor-title-edit,
+.editor-topbar:focus-within .editor-title-edit,
+.editor-title-edit:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .editor-action-wrap {
