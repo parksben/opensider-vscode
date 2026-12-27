@@ -195,3 +195,4 @@
 - **Quick command placeholder hint**: Extend the composer placeholder with `输入#使用快捷指令` / `Type # to use a quick command`, following the existing `@` / `/` hint style.
 - **Header title centered on the row**: Center the header title relative to the full row (not shifted by unequal side control widths), ellipsize long titles on one line, and keep at least 24px spacing from side buttons.
 - **Empty-state greeting spacing**: Increase the gap between the empty-session greeting and composer from 16px to 24px.
+- **Align header title with window center**: Center the header title against the full window/viewport (including the right nav rail width in the centering bounds) so it lines up with the window title bar center, while keeping ≥24px side clearance and single-line ellipsis.

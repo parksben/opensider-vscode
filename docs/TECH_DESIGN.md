@@ -197,3 +197,4 @@ Use a fixed persistence window reading the latest snapshot instead of cancelling
 - Append `输入#使用快捷指令` / `Type # to use a quick command` to the `placeholder` i18n entries in both locales.
 - `Header` renders an absolute-centered title overlay above a flex row of left/right controls; measure side groups with refs + `ResizeObserver` and apply symmetric padding `max(leftWidth, rightWidth) + 24px` so the title stays row-centered, ellipsizes via `min-w-0 truncate`, and keeps ≥24px clearance.
 - Empty-state greeting spacing: `mb-4` -> `mb-6` (16px -> 24px) above the centered composer.
+- Header title overlay expands to viewport bounds using measured horizontal overflow (including the right NavRail), with symmetric padding from side widths + overflow + 24px so the title centers on the full window/viewport, not just the header row.
