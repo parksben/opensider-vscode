@@ -246,3 +246,7 @@
 ## Spin the Feishu chat button icon while pending (2026-12-28 continued)
 
 - While the composer's Feishu chat button is pending (creating/binding a group chat), keep its colored Feishu icon and animate it with a spin; keep the button disabled to prevent duplicate actions.
+
+## Inject current Feishu group context into group prompts (2026-12-28 continued)
+
+- **Current group context**: when a Feishu group message is passed to the Agent, include the current chat's `chat_id` and group name in the prompt and state that references like "this group", "当前群", or "这个群" mean the current chat; group actions such as dissolving should use this `chat_id` directly instead of listing unrelated groups or asking the user which group to act on unless they explicitly name another group.
