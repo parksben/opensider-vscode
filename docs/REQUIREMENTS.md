@@ -242,3 +242,7 @@
 
 - **Replace the quick commands icon**: Swap the QR-like quick-command rail icon for a lightning icon from the same iconfont style (#45168319 `基础图标-极速`), keeping its size, active state and tooltip unchanged.
 - **Replace the connectors icon**: Swap the plug rail icon for a connected-nodes icon from the same iconfont style (#45168744 `设备与通讯-链接`) to express linking multiple external services; keep the primary `currentColor` + accent `var(--brass)` palette so it matches the other rail icons and Feishu entry.
+
+## Spin the Feishu chat button icon while pending (2026-12-28 continued)
+
+- While the composer's Feishu chat button is pending (creating/binding a group chat), keep its colored Feishu icon and animate it with a spin; keep the button disabled to prevent duplicate actions.

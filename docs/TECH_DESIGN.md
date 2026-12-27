@@ -247,3 +247,7 @@ Use a fixed persistence window reading the latest snapshot instead of cancelling
 
 - `nav-icons.tsx`: replace `QuicksNavIcon` with iconfont `#45168319` (`基础图标-极速`, lightning) and `ConnectorsNavIcon` with `#45168744` (`设备与通讯-链接`, connected hub/nodes), both from the same repo 264199 two-tone line set as the other rail icons.
 - Recolor the primary path to `currentColor` and accent path to `var(--brass)` (the lightning icon has only a primary path), drop the transparent boundary rects, and keep 28px rendering inside the 36px rail buttons so glyph coverage matches the existing icons.
+
+## Spin the Feishu chat button icon while pending (2026-12-28 continued)
+
+- `FeishuChatButton` keeps rendering `FeishuIcon` and adds `animate-spin` to it while `busy` is true (group creation/binding pending); the button stays disabled with its existing opacity and layout unchanged.
