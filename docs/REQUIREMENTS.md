@@ -201,3 +201,7 @@
 
 - **Two-tone nav rail icons**: Replace the single-color lucide line icons for Sessions, Scheduled tasks, Quick commands, Connectors, Agents, and Settings with one consistent set of dual-color linear iconfont icons.
 - **Theme and state adaptation**: The primary strokes inherit the button text color while accent details use the theme accent (`--brass`), keeping light/dark themes, active states, and existing unread dots legible; the full-color Feishu group chat entry and divider stay unchanged.
+
+## Navigation rail two-tone icon optical size (2026-12-28 continued)
+
+- **Match the Feishu icon's visible size**: The six two-tone nav icons rendered smaller than the bottom Feishu icon because the iconfont artwork occupies only ~65% of its viewBox; increase their rendered size to 28px so their visible glyphs match the 18px full-bleed Feishu mark while keeping the 36px buttons and rail width unchanged.
