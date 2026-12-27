@@ -817,8 +817,18 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
   /** A disposed/reloading webview rejects the send; that must not become an unhandled rejection. */
   private postToWebview(message: unknown): void {
     const targets: vscode.Webview[] = [];
-    if (this.view && this.viewReady) targets.push(this.view.webview);
-    if (this.panel && this.panelReady) targets.push(this.panel.webview);
+    const hostMessage =
+      message && typeof message === "object"
+        ? (message as { type?: string; message?: { type?: string } })
+        : undefined;
+    if (hostMessage?.type === "host" && hostMessage.message?.type === "sessions.command") {
+      // Session commands must run exactly once even when both view and detached panel exist.
+      if (this.panel && this.panelReady) targets.push(this.panel.webview);
+      else if (this.view && this.viewReady) targets.push(this.view.webview);
+    } else {
+      if (this.view && this.viewReady) targets.push(this.view.webview);
+      if (this.panel && this.panelReady) targets.push(this.panel.webview);
+    }
     for (const webview of targets) {
       void webview.postMessage(message).then(undefined, (error: unknown) => {
         console.warn("opensider: webview postMessage failed", error);
