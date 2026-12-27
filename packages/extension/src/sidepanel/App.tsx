@@ -164,6 +164,7 @@ export function App() {
   const [progress, setProgress] = useState<AgentProgress>();
   const [activeTab, setActiveTab] = useState<MainTab>("sessions");
   const [panelDetached, setPanelDetached] = useState(() => Boolean(window.__opensiderDetached));
+  const wasDetachedRef = useRef(panelDetached);
   const [sessionsUnseen, setSessionsUnseen] = useState(false);
   const [automation, setAutomation] = useState<AutomationState>({ crons: [], quicks: [] });
   const [automationMeta, setAutomationMeta] = useState<AutomationMeta>({});
@@ -742,9 +743,14 @@ export function App() {
   useEffect(() => {
     const onDetach = (event: Event) => {
       const detached = Boolean((event as CustomEvent<boolean>).detail);
+      const wasDetached = wasDetachedRef.current;
+      wasDetachedRef.current = detached;
       setPanelDetached(detached);
       if (detached) {
         setDrawerPinned(true);
+        setDrawerOverlayOpen(false);
+      } else if (wasDetached) {
+        setDrawerPinned(false);
         setDrawerOverlayOpen(false);
       }
     };
