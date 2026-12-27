@@ -304,14 +304,12 @@ export function EditorPage() {
             </div>
             {titleError ? <span className="editor-title-error">{titleError}</span> : null}
           </div>
-          <div className="editor-meta">
-            <span className="editor-status" style={{ color: statusColor }}>
-              <span className="editor-status-dot" style={{ background: statusColor }} aria-hidden />
-              {statusLabel}
-            </span>
-          </div>
         </div>
         <div className="editor-actions">
+          <span className="editor-status" style={{ color: statusColor }}>
+            <span className="editor-status-dot" style={{ background: statusColor }} aria-hidden />
+            {statusLabel}
+          </span>
           <EditorActionButton label={text.undo} shortcut={undoShortcut} onClick={doUndo}>
             <Undo2 size={12} aria-hidden />
             {text.undo}

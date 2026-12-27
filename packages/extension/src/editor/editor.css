@@ -106,13 +106,6 @@ body,
   white-space: nowrap;
 }
 
-.editor-meta {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 12px;
-}
-
 .editor-status {
   display: inline-flex;
   align-items: center;
@@ -132,6 +125,11 @@ body,
   flex: none;
   align-items: center;
   gap: 5px;
+}
+
+/* 5px flex gap + 19px = 24px between the status label and Undo. */
+.editor-actions .editor-status {
+  margin-right: 19px;
 }
 
 .editor-action-wrap {
