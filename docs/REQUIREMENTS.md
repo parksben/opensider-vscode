@@ -219,3 +219,9 @@
 - **Always operate Feishu through the connector's wrapped lark-cli**: The Agent must run every Feishu action via the official `lark-cli` through the OpenSider connector wrapper — never curl/raw HTTP or `connectors request feishu` OpenAPI — following `+shortcuts` > typed commands > `lark-cli api` escape hatch.
 - **Check CLI capabilities before answering**: Before claiming an operation is unsupported, inspect `lark-cli <domain> --help`, `lark-cli skills list/read`, and `lark-cli schema`; treat lark-cli help/skills as the source of truth over OpenAPI memory.
 - **Add chat operation guidance**: List common chat/message shortcuts (`+chat-list`, `+chat-search`, `+chat-members-list`, `+chat-update`, `+messages-send`); group dissolve/delete has no built-in shortcut, so confirm with the user then use `lark-cli api DELETE /open-apis/im/v1/chats/<chat_id> --as bot`, and remove the old Feishu REST fallback copy.
+
+## Dissolve Feishu group from group settings (2026-12-28 continued)
+
+- **Replace "Disconnect" with "Dissolve group chat"**: In Group chat settings, remove the per-group "Disconnect" button and replace it with "解散群聊" / "Dissolve group chat"; keep "Open in Feishu" and both response toggles unchanged.
+- **Inline confirmation**: Clicking opens the same anchored confirmation popover used for session deletion (group name, detail "The group chat will be dissolved in Feishu and unbound from OpenSider. This cannot be undone.", cancel and dissolve actions); outside click, Esc and cancel dismiss it, and nothing runs before confirmation.
+- **Dissolve first, then unbind**: On confirm, call Feishu to dissolve the group first; only after success remove the local binding and refresh the group list (bridge-origin sessions keep the existing session-cleanup behavior). If dissolving fails, keep the binding and show an error for retry. Existing session deletion unbinding stays unchanged.
