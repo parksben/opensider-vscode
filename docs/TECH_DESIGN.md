@@ -177,3 +177,7 @@ Use a fixed persistence window reading the latest snapshot instead of cancelling
 ## Group welcome stays Feishu-only (2026-12-28 continued)
 
 - Remove the `appendJournalMessage` call for the group welcome in `createGroup` while keeping the Feishu `SendCard` send. Add `feishu-welcome.ts` (`welcome-*` except `welcome-main`); `hydrateSession` filters those messages from persisted/restored sessions and `journalMessageToChat` skips them from journal merges, hiding existing and new group welcome rows from the UI. Update the daemon integration test to assert the welcome is not journaled.
+
+## Feishu group owner on creation (2026-12-28 continued)
+
+- `CreateChat` adds `--owner <owner open_id>` alongside `--users <owner open_id>` and keeps `--set-bot-manager`, so `POST /open-apis/im/v1/chats` uses the authorized user as `owner_id` and the bot as manager. Extend the daemon integration test to assert the flags; existing bindings stay unchanged.

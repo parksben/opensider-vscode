@@ -174,3 +174,7 @@
 ## Feishu group welcome stays out of the plugin UI (2026-12-28 continued)
 
 - **Send group welcome only to Feishu**: The welcome card sent when clicking "Chat in Feishu" creates and binds a group chat must only be delivered to the Feishu group; it must not be written to the session journal or shown in the OpenSider session transcript. Existing historical group welcome messages are also filtered out on load/sync. Keep the main-session first-connection welcome behavior unchanged.
+
+## Feishu group owner on creation (2026-12-28 continued)
+
+- **Make the user the Feishu group owner**: When Agent flow or "Chat in Feishu"/session management creates a group, the create request must set the authorized user as group owner while keeping the creating bot as group manager, so the user can manage or dissolve the group in Feishu. Existing bound groups remain unchanged.
