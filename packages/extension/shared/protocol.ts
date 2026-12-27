@@ -284,6 +284,7 @@ export type FeishuBinding = {
   respondToOthers?: boolean;
   memberCount: number;
   humans?: string[];
+  humanNames?: Record<string, string>;
   bots?: string[];
   multiUserNotified?: boolean;
   createdAt: number;
