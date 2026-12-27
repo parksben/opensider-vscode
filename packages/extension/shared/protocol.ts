@@ -477,7 +477,8 @@ export type ExtToHost =
   | { type: "automation.quick.setEnabled"; requestId?: string; id: string; enabled: boolean }
   | { type: "automation.quick.used"; requestId?: string; name: string }
   | { type: "ui.state.set"; state: Record<string, unknown> }
-  | { type: "ui.state.set"; index: number; total: number; data: string };
+  | { type: "ui.state.set"; index: number; total: number; data: string }
+  | { type: "sessions.commandResult"; id: string; ok: boolean; data?: unknown; error?: string };
 
 export type SystemPermission = "microphone" | "screen" | "accessibility" | "automation";
 export type SystemPermissionStatus =
@@ -716,6 +717,7 @@ export type HostToExt =
     }
   | { type: "connectors.onboarding"; onboarding: ConnectorOnboarding }
   | { type: "connectors.daemonEvent"; event: string; payload?: unknown }
+  | { type: "sessions.command"; id: string; action: string; args?: Record<string, unknown> }
   | { type: "permissions.report"; requestId?: string; report: SystemPermissionsReport }
   | { type: "fs.picked"; requestId: string; items: AttachmentItem[]; cancelled?: boolean; error?: string }
   | { type: "fs.saved"; requestId: string; items: AttachmentItem[]; error?: string }
