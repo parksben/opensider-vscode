@@ -186,3 +186,8 @@ Use a fixed persistence window reading the latest snapshot instead of cancelling
 
 - Add `respondToOthers` to `FeishuBinding` (Go + TS shared type), zero-value false; add daemon IPC `feishu.respondToOthers` + Host forwarding and broadcast updated binding. `handleGroupMessage` resolves owner open_id/name from connector config/state; for a non-owner sender when `respondToOthers` is false, return before reaction/task (send plain-text denial only when bot is explicitly mentioned, fallback `管理员`); owner/unknown owner/empty sender stay allowed. Add Go tests for the rule, denial text and an integration case verifying SendText + no queued task.
 - In `ConnectorsPage`, render checkboxes before labels and add `justify-end` to the action row; add i18n key `connectorsRespondToOthers`; set `respondToOthers: false` in fallback binding.
+
+## Standalone Feishu groups page and member count icon (2026-12-28 continued)
+
+- Extend `MainTab`/`isMainTab` with `feishuGroups`; append a divider + full-color `FeishuIcon` nav entry below Settings (`connectorsGroups` label); `Header` uses `connectorsGroups` for the title; `App` renders `FeishuGroupsPage` with connectors state/commands and refreshes groups on tab entry.
+- `FeishuGroupsPage` uses the connectors list layout (`max-w-[38rem]`, top `Search` filter + refresh, `OverlayScrollArea`, bordered panel cards) and owns the group response checkboxes + open/unbind actions; remove that section from `FeishuDetail`. Show `Users` lucide icon at 11px before the 10.5px human-member count. Update `connectorsRespondToAll` copy to `是否响应 @所有人` / `Respond to @all`.

@@ -183,3 +183,9 @@
 
 - **Group settings layout**: Put each Feishu group checkbox before its label; align the "Open in Feishu" and "Disconnect" action buttons to the right.
 - **Respond to other users**: Add a per-group "是否响应其他用户" setting, unchecked by default (including existing bindings). When off, non-owner human members mentioning the bot do not trigger an Agent task; the bot replies "您当前无权与机器人聊天，如需开通请联系 {name}", where `{name}` is the authorized owner's Feishu name (fallback `管理员`). When on, other human members can chat with the bot normally.
+
+## Standalone Feishu group chats page and member icon (2026-12-28 continued)
+
+- **Standalone Feishu group chats page**: Extract Feishu group management from the connector detail into a top-level page at the same level as Connectors. Place its entry below Settings in the nav rail, separated by a divider (showing connector-extension capability), using the full-color Feishu icon. The page has a top name filter plus refresh action and a list of bound Feishu group cards matching the visual style of other list pages.
+- **Member count icon**: The number at the top-right of each group card is the human member count (excluding bots); place a users icon matching the number's font size before it.
+- **Group option copy**: Rename the first group option to "是否响应 @所有人".
