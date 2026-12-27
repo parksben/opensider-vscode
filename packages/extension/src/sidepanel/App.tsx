@@ -3213,7 +3213,10 @@ export function App() {
               onHoverLeave={drawerPinned ? undefined : closeSessionDrawerSoon}
             />
           ) : null}
-          <div className="cs-main-pane flex min-h-0 min-w-0 flex-1 flex-col">
+          <div
+            className="cs-main-pane flex min-h-0 min-w-0 flex-1 flex-col"
+            data-drawer-pinned={activeTab === "sessions" && drawerPinned ? "true" : undefined}
+          >
           <div
             ref={mainColumnRef}
             className={`${activeTab === "sessions" ? "flex flex-col" : "hidden"} min-h-0 min-w-0 flex-1`}
