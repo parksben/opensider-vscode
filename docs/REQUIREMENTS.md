@@ -165,3 +165,8 @@
 
 - **Location and style**: Move the "Chat in Feishu" icon button beside the session title into the composer footer (to the right of the Agent-mode and permission pills) as an icon + label pill: Feishu icon plus "Chat in Feishu" / "在飞书中聊天". Hover/ripple interaction matches the two existing footer pills; at narrow widths it collapses to the icon only and exposes the label via tooltip. Remove the button from the session header.
 - **Per-session isolation**: The footer button's busy state, action, and notice must correspond to the currently selected session; switching sessions must not inherit another session's in-flight state or open/notify the wrong group or main chat. Group creation captures the initiating session ID and config, and completion shows the matching group name.
+
+## Push icon brightness and pending spinner (2026-12-28 continued)
+
+- **Brighten the gray Feishu icon**: Because the logo is a filled block, its monochrome default in the "Push this message to Feishu chat" action looks heavier than neighboring line icons; raise its brightness in the idle state so it matches their visual weight, while hover still reveals the colored Feishu mark.
+- **Spinner while sending**: After clicking push, the pending state should show a rotating loading icon (spinner) instead of a pulsing/static logo, remaining clearly visible during the request and switching to the success check when done.

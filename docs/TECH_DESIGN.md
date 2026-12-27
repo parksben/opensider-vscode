@@ -168,3 +168,8 @@ Use a fixed persistence window reading the latest snapshot instead of cancelling
 
 - **Component move**: remove `feishuChat` from `Header`; add `FeishuChatButton` styled like the other footer pills (`h-7`, `rounded-full`, `text-[11px]`, `hover:bg-[var(--hover)]`, `useRipple`, `COMPOSER_ICON_PX` FeishuIcon, brass when active else muted). `ChatPane` renders it in the footer left group after mode/permission/send-mode controls and passes `iconOnly` so narrow mode hides the label; `title`/`aria-label` provide the tooltip.
 - **Per-session action state**: replace global `feishuCreating` with a per-session ref-backed `Set` plus state. `handleFeishuChat(sessionId)` resolves the session via `sessionsRef`, captures its title/binding/provider/model/acp id, marks only that session busy, and opens/notices using the captured result, preventing cross-session mix-ups when switching during group creation. App passes `busy` for the selected session, `active` from its binding/mainChatId, and `onChat` using `selectedIdRef.current`.
+
+## Push icon brightness and spinner state (2026-12-28 continued)
+
+- Apply `brightness-150` to the monochrome `FeishuIcon` in the message action push button so the filled-block mark reads lighter like the adjacent line icons; hover overlay stays colored.
+- Render `LoaderCircle` with `animate-spin` when `pushing`; only apply disabled opacity when markdown is empty so the pending spinner remains visible.
