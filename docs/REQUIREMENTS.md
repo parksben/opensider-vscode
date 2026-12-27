@@ -170,3 +170,7 @@
 
 - **Brighten the gray Feishu icon**: Because the logo is a filled block, its monochrome default in the "Push this message to Feishu chat" action looks heavier than neighboring line icons; raise its brightness in the idle state so it matches their visual weight, while hover still reveals the colored Feishu mark.
 - **Spinner while sending**: After clicking push, the pending state should show a rotating loading icon (spinner) instead of a pulsing/static logo, remaining clearly visible during the request and switching to the success check when done.
+
+## Feishu group welcome stays out of the plugin UI (2026-12-28 continued)
+
+- **Send group welcome only to Feishu**: The welcome card sent when clicking "Chat in Feishu" creates and binds a group chat must only be delivered to the Feishu group; it must not be written to the session journal or shown in the OpenSider session transcript. Existing historical group welcome messages are also filtered out on load/sync. Keep the main-session first-connection welcome behavior unchanged.

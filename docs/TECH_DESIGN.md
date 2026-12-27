@@ -173,3 +173,7 @@ Use a fixed persistence window reading the latest snapshot instead of cancelling
 
 - Apply `brightness-150` to the monochrome `FeishuIcon` in the message action push button so the filled-block mark reads lighter like the adjacent line icons; hover overlay stays colored.
 - Render `LoaderCircle` with `animate-spin` when `pushing`; only apply disabled opacity when markdown is empty so the pending spinner remains visible.
+
+## Group welcome stays Feishu-only (2026-12-28 continued)
+
+- Remove the `appendJournalMessage` call for the group welcome in `createGroup` while keeping the Feishu `SendCard` send. Add `feishu-welcome.ts` (`welcome-*` except `welcome-main`); `hydrateSession` filters those messages from persisted/restored sessions and `journalMessageToChat` skips them from journal merges, hiding existing and new group welcome rows from the UI. Update the daemon integration test to assert the welcome is not journaled.
