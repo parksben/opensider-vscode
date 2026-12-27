@@ -145,7 +145,7 @@ export function autoQuestionAnswers(
   });
 }
 
-export type MainTab = "sessions" | "crons" | "quicks" | "agent" | "connectors" | "settings";
+export type MainTab = "sessions" | "crons" | "quicks" | "agent" | "connectors" | "feishuGroups" | "settings";
 
 export function isMainTab(value: unknown): value is MainTab {
   return (
@@ -154,6 +154,7 @@ export function isMainTab(value: unknown): value is MainTab {
     value === "quicks" ||
     value === "agent" ||
     value === "connectors" ||
+    value === "feishuGroups" ||
     value === "settings"
   );
 }

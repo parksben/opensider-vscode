@@ -42,6 +42,7 @@ import { AutomationModal, type AutomationDialogState, type AutomationMeta, type 
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { AgentPage } from "./components/AgentPage";
 import { ConnectorsPage, type ConnectorsData } from "./components/ConnectorsPage";
+import { FeishuGroupsPage } from "./components/FeishuGroupsPage";
 import { Header } from "./components/Header";
 import { NavRail } from "./components/NavRail";
 import { NoticeDialog } from "./components/NoticeDialog";
@@ -2316,7 +2317,7 @@ export function App() {
   }, [hydrated, selectedProviderId, selectedModelId]);
 
   useEffect(() => {
-    if (activeTab !== "connectors") return;
+    if (activeTab !== "connectors" && activeTab !== "feishuGroups") return;
     void connectorCommand("state").catch(() => undefined);
     if (connectorsDataRef.current?.feishu.enabled) {
       void connectorCommand("feishu.refreshGroups").catch(() => undefined);
@@ -4101,7 +4102,9 @@ export function App() {
                   ? agents.length
                   : activeTab === "connectors"
                     ? (connectorsData?.views.length ?? 0)
-                    : undefined
+                    : activeTab === "feishuGroups"
+                      ? (connectorsData?.feishu.bindings.length ?? 0)
+                      : undefined
           }
           drawerPinned={drawerPinned}
           detailHeader={automationHistoryHeader}
@@ -4357,6 +4360,15 @@ export function App() {
               onCommand={connectorCommand}
               onOpenUrl={openExternalUrl}
               onAgentSetup={startConnectorSetup}
+            />
+          ) : null}
+          {activeTab === "feishuGroups" ? (
+            <FeishuGroupsPage
+              locale={locale}
+              data={connectorsData}
+              hostReady={status === "ready" || status === "idle" || status === "starting"}
+              onCommand={connectorCommand}
+              onOpenUrl={openExternalUrl}
             />
           ) : null}
           {activeTab === "agent" ? (
