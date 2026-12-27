@@ -3611,6 +3611,7 @@ export function App() {
                       sessionId: created.id,
                       origin: "session",
                       respondToAll: false,
+                      respondToOthers: false,
                       memberCount: 0,
                       createdAt: Date.now(),
                     }

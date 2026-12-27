@@ -280,6 +280,7 @@ export type FeishuBinding = {
   acpSessionId?: string;
   acpSessionProvider?: string;
   respondToAll: boolean;
+  respondToOthers?: boolean;
   memberCount: number;
   humans?: string[];
   bots?: string[];
