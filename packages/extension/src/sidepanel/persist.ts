@@ -10,6 +10,7 @@ import { detectBrowserTheme, isThemePreference, readCachedTheme, type ThemePrefe
 import { normalizeOptionMemory, type AgentOptionMemory } from "./agent-option-memory";
 import { isPlaceholderTitle } from "./title";
 import { readStateCache, writeStateCache } from "./state-cache";
+import { omitFeishuGroupWelcome } from "./feishu-welcome";
 
 /** The pre-split cache key. Every window of the extension shared this one entry. */
 export const LEGACY_STATE_KEY = "opensider-vscode/state";
@@ -363,7 +364,7 @@ export function restoreSessionBody(session: Session, body: ArchivedSessionBody):
 
 export function hydrateSession(session: PersistedState["sessions"][number]): Session {
   const messages = repairCollapsedMessages(
-    session.messages.map((message) => {
+    omitFeishuGroupWelcome(session.messages).map((message) => {
       const next = {
         ...message,
         createdAt: new Date(message.createdAt),

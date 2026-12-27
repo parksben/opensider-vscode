@@ -111,6 +111,7 @@ import {
   type MainTab,
   type Session,
 } from "./persist";
+import { isFeishuGroupWelcomeMessage } from "./feishu-welcome";
 
 /** How long the bridge may take to answer a file upload before we call it silent. */
 const HOST_FILE_TIMEOUT_MS = 20_000;
@@ -1293,7 +1294,7 @@ export function App() {
     });
 
   const journalMessageToChat = (event: ConnectorJournalEvent): ChatMessage | undefined => {
-    if (event.type !== "message" || !event.id || !event.role) return undefined;
+    if (event.type !== "message" || !event.id || !event.role || isFeishuGroupWelcomeMessage(event.id)) return undefined;
     const attachments: AttachmentItem[] = (event.attachments ?? []).map((item) => ({
       path: item.path,
       name: item.name,
