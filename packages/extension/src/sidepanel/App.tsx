@@ -171,8 +171,15 @@ export function App() {
   const [automationHistoryId, setAutomationHistoryId] = useState<string | null>(null);
   const automationPendingRef = useRef(new Map<string, (msg: HostToExt) => void>());
   const agentPendingRef = useRef(new Map<string, (msg: HostToExt) => void>());
-  const [drawerPinned, setDrawerPinned] = useState(false);
+  const [drawerPinned, setDrawerPinned] = useState(panelDetached);
   const [drawerOverlayOpen, setDrawerOverlayOpen] = useState(false);
+  const togglePanelWindow = useCallback(() => {
+    if (!panelDetached) {
+      setDrawerPinned(true);
+      setDrawerOverlayOpen(false);
+    }
+    toggleDetached();
+  }, [panelDetached]);
   const [systemPermissions, setSystemPermissions] = useState<SystemPermissionsReport>();
   const [permissionsLoading, setPermissionsLoading] = useState(false);
   // Bumped on a resend/edit (a replay turn): truncating the tail shrinks the transcript,
@@ -413,7 +420,7 @@ export function App() {
     setSelectedProviderId(state.selectedProviderId);
     setOnboardingCompleted(state.onboardingCompleted);
     setActiveTab(state.activeTab);
-    setDrawerPinned(state.drawerPinned);
+    setDrawerPinned(panelDetached || state.drawerPinned);
     setDrawerOverlayOpen(false);
     setDrawerWidth(state.sessionDrawerWidth);
     setDeletedSessions(state.deletedSessions);
@@ -733,7 +740,14 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const onDetach = (event: Event) => setPanelDetached(Boolean((event as CustomEvent<boolean>).detail));
+    const onDetach = (event: Event) => {
+      const detached = Boolean((event as CustomEvent<boolean>).detail);
+      setPanelDetached(detached);
+      if (detached) {
+        setDrawerPinned(true);
+        setDrawerOverlayOpen(false);
+      }
+    };
     window.addEventListener(DETACH_EVENT, onDetach);
     return () => window.removeEventListener(DETACH_EVENT, onDetach);
   }, []);
@@ -3479,7 +3493,7 @@ export function App() {
         cronsUnseen={automation.hasUnseenRuns}
         sessionsUnseen={sessionsUnseen}
         detached={panelDetached}
-        onToggleDetached={toggleDetached}
+        onToggleDetached={togglePanelWindow}
         onSelect={(next) => {
           if (next === "settings" && activeTab === "settings") requestSettingsReleaseCheck();
           if (next !== "crons" || activeTab === "crons") setAutomationHistoryId(null);
