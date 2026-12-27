@@ -258,3 +258,7 @@
 ## Restore plug icon for connectors nav entry (2026-12-28 continued)
 
 - **Use a plug/wiring connector icon**: Since the puzzle icon is also not obvious enough, switch the Connectors rail entry to the same iconfont set's plug icon (#45168717 `设备与通讯-插头`) so it is immediately recognizable as a connector/wiring plug; keep the 28px size and `currentColor` + `var(--brass)` styling.
+
+## Tilt connectors plug icon diagonally (2026-12-28 continued)
+
+- **Tilt the plug icon**: Rotate the Connectors rail entry's plug icon 45 degrees clockwise so it reads as a diagonal plug/wiring connector instead of a stiff upright one; keep its iconfont source, 28px size, and palette unchanged.
