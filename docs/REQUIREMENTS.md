@@ -209,3 +209,7 @@
 ## Group settings page copy (2026-12-28 continued)
 
 - **Rename page title and entry tooltip to "群聊设置"**: Change the Feishu group chats page header title and its nav rail entry tooltip/aria copy from "飞书群聊" to "群聊设置", with the English copy changed to "Group chat settings"; leave other Feishu-related in-page messages unchanged.
+
+## Compact Feishu footer button label (2026-12-28 continued)
+
+- **Shorten "在飞书中聊天" to "飞书聊天"**: Change the footer action bar's Feishu entry label to "飞书聊天" while keeping the icon, icon-only narrow mode and tooltip behavior unchanged; leave other Feishu copy surfaces (notice title, group card action) unchanged.
