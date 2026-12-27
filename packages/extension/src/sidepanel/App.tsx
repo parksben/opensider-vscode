@@ -188,7 +188,9 @@ export function App() {
     new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: number }>(),
   );
   const [feishuCreating, setFeishuCreating] = useState(false);
-  const [feishuChatNotice, setFeishuChatNotice] = useState<string | null>(null);
+  const [feishuChatNotice, setFeishuChatNotice] = useState<{ kind: "group" | "main"; name: string } | null>(
+    null,
+  );
   const agentPendingRef = useRef(new Map<string, (msg: HostToExt) => void>());
   const [drawerPinned, setDrawerPinned] = useState(panelDetached);
   const [drawerOverlayOpen, setDrawerOverlayOpen] = useState(false);
@@ -3753,6 +3755,8 @@ export function App() {
       openExternalUrl(
         `https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(mainChatId)}`,
       );
+      const botName = connectorsDataRef.current.daemon?.feishu?.botName?.trim() || "OpenSider";
+      setFeishuChatNotice({ kind: "main", name: botName });
       return;
     }
     const groupName = selected.title.trim() || t(locale, "untitled");
@@ -3776,13 +3780,13 @@ export function App() {
           ? `https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(data.chatId)}`
           : "");
       if (url) openExternalUrl(url);
-      setFeishuChatNotice(resolvedName);
+      setFeishuChatNotice({ kind: "group", name: resolvedName });
     } catch (err) {
       if (selectedBinding) {
         openExternalUrl(
           `https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(selectedBinding.chatId)}`,
         );
-        setFeishuChatNotice(selectedBinding.name?.trim() || groupName);
+        setFeishuChatNotice({ kind: "group", name: selectedBinding.name?.trim() || groupName });
       } else {
         setError(err instanceof Error ? err.message : t(locale, "connectorsGroupCreateFailed"));
       }
@@ -4214,7 +4218,12 @@ export function App() {
         <NoticeDialog
           locale={locale}
           title={t(locale, "connectorsFeishuChatNoticeTitle")}
-          message={t(locale, "connectorsFeishuChatNoticeMessage").replace("{name}", feishuChatNotice)}
+          message={t(
+            locale,
+            feishuChatNotice.kind === "main"
+              ? "connectorsFeishuMainChatNoticeMessage"
+              : "connectorsFeishuChatNoticeMessage",
+          ).replace("{name}", feishuChatNotice.name)}
           closeLabel={t(locale, "connectorsFeishuChatNoticeClose")}
           onClose={() => setFeishuChatNotice(null)}
         />
