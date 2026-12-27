@@ -194,3 +194,4 @@ Use a fixed persistence window reading the latest snapshot instead of cancelling
 - NavRail divider spacing: `my-0.5` -> `my-1` (4px vertical margin, double the previous 2px).
 
 - `ChatPane`: for `messages.length === 0`, skip the thread viewport and make the composer wrapper a `flex-1` scroll area with inner `my-auto w-full`, rendering the greeting `<p>` above the shared composer stack; hide `awayFromBottom` when empty, remove `logoUrl` usage, and update `emptyHint` in both locales.
+- Append `输入#使用快捷指令` / `Type # to use a quick command` to the `placeholder` i18n entries in both locales.

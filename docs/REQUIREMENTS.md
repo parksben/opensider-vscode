@@ -192,3 +192,4 @@
 - **Nav divider spacing**: Increase the vertical margin around the divider above the Feishu group chats nav entry to 4px (double the previous 2px).
 
 - **Centered empty-session state**: When a new session has no messages, vertically center the greeting, composer, and footer actions (Agent/permission selectors, chat-in-Feishu) together in the content area instead of showing the old centered logo plus bottom-pinned composer. Use a Codex/Claude-like larger greeting: Chinese `今天一起做点什么？`, English `What shall we build today?`.
+- **Quick command placeholder hint**: Extend the composer placeholder with `输入#使用快捷指令` / `Type # to use a quick command`, following the existing `@` / `/` hint style.
