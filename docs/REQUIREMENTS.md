@@ -254,3 +254,7 @@
 ## Replace connectors nav icon with puzzle piece (2026-12-28 continued)
 
 - **Replace the connectors icon with a puzzle piece**: Following how mainstream Agent/developer products depict connectors and integrations with puzzle/plugin imagery, replace the hard-to-recognize nodes icon on the Connectors rail entry with the same iconfont set's two-tone puzzle icon (#45168373 `基础图标-拼图`), keeping its size, active state, and overall icon style consistent with the other rail icons.
+
+## Restore plug icon for connectors nav entry (2026-12-28 continued)
+
+- **Use a plug/wiring connector icon**: Since the puzzle icon is also not obvious enough, switch the Connectors rail entry to the same iconfont set's plug icon (#45168717 `设备与通讯-插头`) so it is immediately recognizable as a connector/wiring plug; keep the 28px size and `currentColor` + `var(--brass)` styling.
