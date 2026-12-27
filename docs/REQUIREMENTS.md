@@ -250,3 +250,7 @@
 ## Inject current Feishu group context into group prompts (2026-12-28 continued)
 
 - **Current group context**: when a Feishu group message is passed to the Agent, include the current chat's `chat_id` and group name in the prompt and state that references like "this group", "当前群", or "这个群" mean the current chat; group actions such as dissolving should use this `chat_id` directly instead of listing unrelated groups or asking the user which group to act on unless they explicitly name another group.
+
+## Replace connectors nav icon with puzzle piece (2026-12-28 continued)
+
+- **Replace the connectors icon with a puzzle piece**: Following how mainstream Agent/developer products depict connectors and integrations with puzzle/plugin imagery, replace the hard-to-recognize nodes icon on the Connectors rail entry with the same iconfont set's two-tone puzzle icon (#45168373 `基础图标-拼图`), keeping its size, active state, and overall icon style consistent with the other rail icons.
