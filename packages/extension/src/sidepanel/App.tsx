@@ -43,6 +43,7 @@ import { COMPOSER_ACTION_FLAT_PX, ICON_ONLY_MAIN_PX, MODEL_NARROW_MAIN_PX } from
 import { PermissionBar } from "./components/PermissionBar";
 import { SessionDrawer } from "./components/SessionDrawer";
 import { SettingsPage } from "./components/SettingsPage";
+import { automationText } from "./automation-copy";
 import { applyLocale, detectBrowserLocale, readCachedLocale, writeCachedLocale, t, type Locale } from "./i18n";
 import { BindRegistry, findSessionIdByAcpId } from "./session-bind";
 import { displayMentionText, mentionsOf } from "./mentions";
@@ -3161,6 +3162,13 @@ export function App() {
   const automationHistoryJob = automationHistoryId
     ? automation.crons.find((entry) => entry.id === automationHistoryId)
     : undefined;
+  const automationHistoryHeader = automationHistoryJob
+    ? {
+        title: `${automationText(locale).cronsTitle}${locale === "zh" ? "：" : ": "}${automationHistoryJob.name}`,
+        backLabel: automationText(locale).back,
+        onBack: () => setAutomationHistoryId(null),
+      }
+    : undefined;
 
   const retryAgents = () => {
     setSawAgents(false);
@@ -3208,6 +3216,7 @@ export function App() {
                 : undefined
           }
           drawerPinned={drawerPinned}
+          detailHeader={automationHistoryHeader}
           onRetry={retryConnection}
           onToggleDrawerMode={activeTab === "sessions" ? toggleDrawerMode : undefined}
         />
@@ -3412,7 +3421,6 @@ export function App() {
                   locale={locale}
                   job={automationHistoryJob}
                   request={requestAutomation}
-                  onBack={() => setAutomationHistoryId(null)}
                 />
               ) : (
                 <CronListPage
