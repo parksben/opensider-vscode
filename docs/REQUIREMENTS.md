@@ -262,3 +262,8 @@
 ## Tilt connectors plug icon diagonally (2026-12-28 continued)
 
 - **Tilt the plug icon**: Rotate the Connectors rail entry's plug icon 45 degrees clockwise so it reads as a diagonal plug/wiring connector instead of a stiff upright one; keep its iconfont source, 28px size, and palette unchanged.
+
+## Preserve and repair Feishu session group bindings (2026-12-28 continued)
+
+- **Keep session-created group bindings intact**: Groups created through the Feishu chat button must stay bound to the originating OpenSider session; periodic group sync or concurrent state writes must not replace them with external synthetic bindings, which would hide the push-to-Feishu action in the composer and the dissolve action in Group chat settings.
+- **Self-heal damaged bindings**: When an external synthetic binding matches a `binding` event in a real session journal, migrate it back to the real session binding and backfill provider/ACP metadata; also give newly created bindings a 2-minute protection window so a temporarily stale `ChatList` does not remove them.
