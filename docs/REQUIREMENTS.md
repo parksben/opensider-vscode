@@ -309,3 +309,9 @@
 ## Use the official GitLab Tanuki logo for the connector icon (2026-12-28 continued)
 
 - **GitLab connector uses the official Tanuki mark**: Replace the GitLab icon in connector lists and details with the official four-color Tanuki logo (`#E24329` / `#FC6D26` / `#FCA326`), keeping the existing `size` dimensions and layout alignment unchanged.
+
+## Show Feishu task execution process in the plugin UI (2026-12-28 continued)
+
+- **Show live process for Feishu tasks in the plugin UI**: The "Feishu · Main chat" session and sessions driven by Feishu group messages must show reasoning, tool calls, and streamed answer text in the plugin session UI like regular sessions instead of only the final answer; Feishu reply cards still send only the final result without process.
+- **Merge process and final reply without duplicate bubbles**: Streamed process and the final journal reply merge into one assistant message; local UI persistence keeps the process, while the journal still stores only the final reply so clearing local UI state can still restore the final conclusion from the journal.
+- **Use the official Meegle icon**: Replace the Feishu Project (Meegle) connector icon with the official `20251121-114942.png` from the Meegle site (no matching SVG was found; the PNG is bundled locally), keeping the existing `size` dimensions and layout alignment unchanged.
