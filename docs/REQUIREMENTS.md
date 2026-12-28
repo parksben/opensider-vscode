@@ -289,3 +289,9 @@
 
 - **Do not fall back to archived sessions after Feishu toggle or session removal**: When the selected virtual Feishu main session is removed because the Feishu connector was disabled, or when the selected session is deleted/cleared and selection has to move, the fallback must be a session that can actually be opened. Archived sessions keep only metadata in panel state (`messages: []`, `archivedAt` set), so selecting one shows the empty-chat hint even though its transcript is still on disk.
 - **Self-heal archived selection state**: If persisted or runtime state points selection at an archived session, move selection to the first non-archived session; when no selectable session remains, create a fresh empty session so the conversation area never gets stuck on a misleading empty state.
+
+## Detach Feishu group binding as external when deleting a session (2026-12-28 continued)
+
+- **Session deletion unbinds without dissolving the Feishu group**: Deleting a session with a bound Feishu group must not call the dissolve API; the group and bot remain in Feishu.
+- **Convert the group to an external group and preserve response settings**: The binding is converted in place to an `external` binding (`sessionId = feishu-group-<chatId>`), preserving group metadata and the "Respond to @all" / "Respond to other users" settings. The group stays visible in Group chat settings, both settings remain editable, and later group messages follow the external-group session flow.
+- **Clear the deleted session journal to prevent reattachment**: Remove the deleted session's Feishu journal so group sync's repair logic cannot reattach the external binding to the deleted session or carry old session context into future group messages.
