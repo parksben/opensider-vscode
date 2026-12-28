@@ -267,3 +267,9 @@
 
 - **Keep session-created group bindings intact**: Groups created through the Feishu chat button must stay bound to the originating OpenSider session; periodic group sync or concurrent state writes must not replace them with external synthetic bindings, which would hide the push-to-Feishu action in the composer and the dissolve action in Group chat settings.
 - **Self-heal damaged bindings**: When an external synthetic binding matches a `binding` event in a real session journal, migrate it back to the real session binding and backfill provider/ACP metadata; also give newly created bindings a 2-minute protection window so a temporarily stale `ChatList` does not remove them.
+
+## Feishu empty copy, model picker icon, and permission detail punctuation (2026-12-28 continued)
+
+- **Feishu group empty-state copy**: When Group chat settings has no bound group chats, show the updated Chinese copy pointing to the 「飞书聊天」 action at the bottom of the conversation composer; align the English copy with the composer's "Chat in Feishu" action.
+- **Model selector icon**: Replace the conversation composer model selector's `Cpu` icon with the more fitting lucide `BrainCircuit` icon.
+- **Permission row descriptions without trailing periods**: Remove trailing sentence periods from every system permission row description (granted and needs-action, zh/en, all platforms); keep the bottom note paragraph punctuation unchanged.
