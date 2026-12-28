@@ -305,3 +305,7 @@
 
 - **Use a standard loading spinner while pending**: While the composer's "Chat in Feishu" button is creating/binding a group chat, replace the spinning Feishu logo with the standard lucide `LoaderCircle` + `animate-spin` spinner used elsewhere; keep the button disabled to prevent duplicate actions and keep the layout unchanged.
 - **No in-app success notice after opening Feishu**: After clicking "Chat in Feishu" successfully opens the Feishu applink (regular session group create/reuse or main-session direct chat), do not show the in-app notice modal; the Feishu page itself explains the next step. Keep the existing error message when creation fails and there is no existing binding to fall back to.
+
+## Use the official GitLab Tanuki logo for the connector icon (2026-12-28 continued)
+
+- **GitLab connector uses the official Tanuki mark**: Replace the GitLab icon in connector lists and details with the official four-color Tanuki logo (`#E24329` / `#FC6D26` / `#FCA326`), keeping the existing `size` dimensions and layout alignment unchanged.
