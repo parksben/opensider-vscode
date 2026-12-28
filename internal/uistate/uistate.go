@@ -39,14 +39,15 @@ const tombstoneTTL = 30 * 24 * time.Hour
 // The split is "does this describe the user, or the project?":
 //
 //   - theme / locale: how the user reads the panel. Global, obviously.
-//   - sessionsOpen / sessionDrawerWidth: panel furniture, same reasoning.
+//   - activeTab / drawerPinned / sessionDrawerWidth: panel furniture, same reasoning.
 //   - onboardingCompleted: whether an agent has ever been set up on this machine. Per
 //     workspace it would re-run onboarding for every new folder.
 //   - selectedProviderId / selectedModelId / selectedModelByProvider: which CLI is
 //     installed and which model the user likes. A property of the machine and of taste,
 //     not of the code being edited.
-//   - agentModeByProvider / agentOptionByProvider: the agent's own advertised mode
-//     (plan/build/…) and reasoning-effort switches. Working style, so it travels.
+//   - agentModeByProvider / agentOptionByModel: the agent's own advertised mode
+//     (plan/build/…) and per-model reasoning-effort switches. Working style, so it travels.
+//     agentOptionByProvider remains accepted as the legacy flat shape for migration.
 //
 // agentMode — the *permission* policy (ask / workspace edits / auto / unattended) — is
 // deliberately absent, and therefore per-workspace. It is the one setting with real
@@ -55,13 +56,15 @@ const tombstoneTTL = 30 * 24 * time.Hour
 var globalKeys = []string{
 	"theme",
 	"locale",
-	"sessionsOpen",
+	"activeTab",
+	"drawerPinned",
 	"sessionDrawerWidth",
 	"onboardingCompleted",
 	"selectedProviderId",
 	"selectedModelId",
 	"selectedModelByProvider",
 	"agentModeByProvider",
+	"agentOptionByModel",
 	"agentOptionByProvider",
 }
 
@@ -71,6 +74,7 @@ var globalKeys = []string{
 var mergeableMaps = map[string]bool{
 	"selectedModelByProvider": true,
 	"agentModeByProvider":     true,
+	"agentOptionByModel":      true,
 	"agentOptionByProvider":   true,
 }
 

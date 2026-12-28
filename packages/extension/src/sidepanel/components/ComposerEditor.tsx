@@ -17,6 +17,7 @@ import {
 } from "../at-menu-lock";
 import { consumeAtBeforeCaret, readAtQuery } from "../at-query";
 import { consumeSlashBeforeCaret, readSlashQuery } from "../slash-query";
+import { consumeQuickBeforeCaret, readQuickQuery } from "../quick-query";
 import {
   coversWholeEditor,
 } from "../composer-clipboard";
@@ -25,6 +26,7 @@ import {
   parseMentionToken,
   serializeMention,
   type MentionChip,
+  type QuickMention,
   type SkillMention,
 } from "../mentions";
 import { MentionChip as MentionChipView } from "./MentionChip";
@@ -42,6 +44,12 @@ export type ComposerHandle = {
   appendMention: (mention: MentionChip) => void;
   /** 插到正文最前面（skill 芯片的前缀只有落在最前才会被 CLI 当 skill 调用）。 */
   insertSkill: (mention: SkillMention) => void;
+  /** Insert a quick-command chip at the caret, consuming any `#query` before it. */
+  insertQuick: (mention: QuickMention) => void;
+  /** Insert a `#` trigger at the caret; focus stays in the composer so the quick menu follows it. */
+  insertHash: () => void;
+  /** 在当前光标处插入 `/` 触发符；光标已在合法 `/` 查询中时聚焦并复用，不重复插入。 */
+  insertSlash: () => void;
   moveCaretToEnd: () => void;
   getSerialized: () => string;
   getCaretRect: () => DOMRect | undefined;
@@ -445,6 +453,8 @@ export const ComposerEditor = forwardRef<
     menuOpen?: boolean;
     /** The `/` skill probe menu is open (see SlashMenu): it takes the same key gate as `@`. */
     slashMenuOpen?: boolean;
+    /** The `#` quick-command menu is open. */
+    quickMenuOpen?: boolean;
     onChange: (value: string) => void;
     onSubmit: () => void;
     onPasteImages: (files: File[]) => void;
@@ -456,6 +466,8 @@ export const ComposerEditor = forwardRef<
     onAtQueryChange?: (query: string | null) => void;
     onSlashTyped?: () => void;
     onSlashQueryChange?: (query: string | null) => void;
+    onQuickTyped?: () => void;
+    onQuickQueryChange?: (query: string | null) => void;
   }
 >(function ComposerEditor(
   {
@@ -463,6 +475,7 @@ export const ComposerEditor = forwardRef<
     placeholder,
     menuOpen,
     slashMenuOpen,
+    quickMenuOpen,
     onChange,
     onSubmit,
     onPasteImages,
@@ -472,6 +485,8 @@ export const ComposerEditor = forwardRef<
     onAtQueryChange,
     onSlashTyped,
     onSlashQueryChange,
+    onQuickTyped,
+    onQuickQueryChange,
   },
   ref,
 ) {
@@ -481,16 +496,21 @@ export const ComposerEditor = forwardRef<
   const valueRef = useRef(value);
   const menuOpenRef = useRef(menuOpen);
   const slashMenuOpenRef = useRef(slashMenuOpen);
+  const quickMenuOpenRef = useRef(quickMenuOpen);
   const onAtQueryChangeRef = useRef(onAtQueryChange);
   const onSlashQueryChangeRef = useRef(onSlashQueryChange);
+  const onQuickQueryChangeRef = useRef(onQuickQueryChange);
   valueRef.current = value;
   menuOpenRef.current = menuOpen;
   slashMenuOpenRef.current = slashMenuOpen;
+  quickMenuOpenRef.current = quickMenuOpen;
   onAtQueryChangeRef.current = onAtQueryChange;
   onSlashQueryChangeRef.current = onSlashQueryChange;
+  onQuickQueryChangeRef.current = onQuickQueryChange;
 
   /** Either menu owns the keyboard: Enter must insert instead of sending while one is open. */
-  const anyMenuOpen = () => Boolean(menuOpenRef.current) || Boolean(slashMenuOpenRef.current);
+  const anyMenuOpen = () =>
+    Boolean(menuOpenRef.current) || Boolean(slashMenuOpenRef.current) || Boolean(quickMenuOpenRef.current);
 
   const readQueryFromEditor = (reader: (range: Range) => string | null): string | null => {
     const editor = editorRef.current;
@@ -503,8 +523,13 @@ export const ComposerEditor = forwardRef<
 
   const readAtQueryFromEditor = () => readQueryFromEditor(readAtQuery);
   const readSlashQueryFromEditor = () => readQueryFromEditor(readSlashQuery);
+  const readQuickQueryFromEditor = () => readQueryFromEditor(readQuickQuery);
 
   const syncAtQuery = () => {
+    if (quickMenuOpenRef.current) {
+      onQuickQueryChangeRef.current?.(readQuickQueryFromEditor());
+      return;
+    }
     if (slashMenuOpenRef.current) {
       onSlashQueryChangeRef.current?.(readSlashQueryFromEditor());
       return;
@@ -568,6 +593,7 @@ export const ComposerEditor = forwardRef<
         return range;
       })();
       if (valueRef.current) onChange("");
+      syncAtQuery();
       return;
     }
     editor.dataset.empty = "false";
@@ -734,6 +760,64 @@ export const ComposerEditor = forwardRef<
       saveRange();
       emit();
     },
+    insertQuick: (mention) => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      const range = liveRangeInEditor(editor) ?? restoreRange();
+      if (!range) return;
+      consumeQuickBeforeCaret(range);
+      insertChipAtRange(editor, mention, range);
+      saveRange();
+      emit();
+    },
+    insertSlash: () => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      const range = liveRangeInEditor(editor) ?? restoreRange();
+      if (!range) return;
+      editor.focus();
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      if (readSlashQueryFromEditor() !== null) {
+        saveRange();
+        return;
+      }
+      range.deleteContents();
+      const slash = document.createTextNode("/");
+      range.insertNode(slash);
+      const next = document.createRange();
+      next.setStart(slash, 1);
+      next.collapse(true);
+      selection?.removeAllRanges();
+      selection?.addRange(next);
+      lastRangeRef.current = next.cloneRange();
+      emit();
+    },
+    insertHash: () => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      const range = liveRangeInEditor(editor) ?? restoreRange();
+      if (!range) return;
+      editor.focus();
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      if (readQuickQueryFromEditor() !== null) {
+        saveRange();
+        return;
+      }
+      range.deleteContents();
+      const hash = document.createTextNode("#");
+      range.insertNode(hash);
+      const next = document.createRange();
+      next.setStart(hash, 1);
+      next.collapse(true);
+      selection?.removeAllRanges();
+      selection?.addRange(next);
+      lastRangeRef.current = next.cloneRange();
+      emit();
+    },
     moveCaretToEnd: () => {
       const editor = editorRef.current;
       if (!editor) return;
@@ -768,8 +852,8 @@ export const ComposerEditor = forwardRef<
   }));
 
   useLayoutEffect(() => {
-    if (menuOpen || slashMenuOpen) syncAtQuery();
-  }, [menuOpen, slashMenuOpen]);
+    if (menuOpen || slashMenuOpen || quickMenuOpen) syncAtQuery();
+  }, [menuOpen, slashMenuOpen, quickMenuOpen]);
 
   useLayoutEffect(() => {
     const editor = editorRef.current;
@@ -856,7 +940,7 @@ export const ComposerEditor = forwardRef<
   const menuKeysActive = () => shouldBlockSubmit() || anyMenuOpen();
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (menuKeysActive() && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab", "Enter", "Escape"].includes(event.key)) {
+    if (menuKeysActive() && ["ArrowUp", "ArrowDown", "Tab", "Enter", "Escape"].includes(event.key)) {
       event.preventDefault();
       event.stopPropagation();
       if (isEnterKey(event.nativeEvent)) atMenuLock.confirm?.(event.nativeEvent);
@@ -925,9 +1009,13 @@ export const ComposerEditor = forwardRef<
         if (input.inputType?.startsWith("insert") && input.data === "@") onAtTyped?.();
         // 只有「行首或空白后」的斜杠才算触发，不然 `/usr/local` 这种路径也会弹菜单。
         if (input.inputType?.startsWith("insert") && input.data === "/" && readSlashQueryFromEditor() !== null) {
-          // 菜单的搜索框马上会抢走焦点，先把此刻的光标存下来，选中 skill 时才知道往哪儿插。
+          // 焦点留在输入框；先把此刻的光标存下来，选中 skill 时才知道往哪儿插。
           saveRange();
           onSlashTyped?.();
+        }
+        if (input.inputType?.startsWith("insert") && input.data === "#" && readQuickQueryFromEditor() !== null) {
+          saveRange();
+          onQuickTyped?.();
         }
       }}
       onKeyDown={onKeyDown}

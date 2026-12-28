@@ -1,6 +1,7 @@
 package host
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"opensidervscode/internal/acp"
+	"opensidervscode/internal/connectors"
 	"opensidervscode/internal/detect"
 	"opensidervscode/internal/install"
 	"opensidervscode/internal/log"
@@ -23,7 +25,9 @@ import (
 	"opensidervscode/internal/protocol"
 	"opensidervscode/internal/release"
 	"opensidervscode/internal/sessioncfg"
+	"opensidervscode/internal/sessionctl"
 	"opensidervscode/internal/skills"
+	"opensidervscode/internal/sysperm"
 	"opensidervscode/internal/uistate"
 	"opensidervscode/internal/version"
 )
@@ -57,10 +61,13 @@ const interruptWait = 15 * time.Second
 var errConnectCancelled = errors.New("connect cancelled")
 
 type Host struct {
-	io             *native.IO
-	mu             sync.Mutex
-	bindMu         sync.Mutex
-	runtimes       []*acpRuntime
+	io       *native.IO
+	mu       sync.Mutex
+	bindMu   sync.Mutex
+	runtimes []*acpRuntime
+	// permTried records recently triggered capability onboarding to avoid reopening
+	// the helper on every streamed tool update. Protected by h.mu.
+	permTried      map[sysperm.Capability]time.Time
 	rpcClients     map[int]*acp.Client
 	catalog        models.Catalog
 	pendingModelID string
@@ -70,16 +77,24 @@ type Host struct {
 	hasAgentModes bool
 	pinnedMode    string
 	// agentOptions 是本会话广告的其它配置项（推理档位、模型开关…），pinnedOptions 是
-	// 用户选过的值（configId → value）。与模式同一套记忆纪律。
-	agentOptions     []sessioncfg.Option
-	pinnedOptions    map[string]string
-	currentAgent     *detect.ResolvedAgent
-	previousAgent    *detect.ResolvedAgent
-	connectingClient *acp.Client
-	connectSeq       int
-	currentPolicy    protocol.AgentPolicy
-	lastAgents       []protocol.AgentInfo
-	hostState        string
+	// 用户选过的值（modelId → configId → value，空 modelId 为通配/旧版层）。
+	// agentModelID 是当前配置项所属的模型，随 agentOptions 一起推给侧栏，侧栏按它记值。
+	agentOptions  []sessioncfg.Option
+	pinnedOptions map[string]map[string]string
+	agentModelID  string
+	// modelOptions caches pushable option definitions per model for the currently
+	// connected agent; virtual sessions use it when no runtime holds their model.
+	modelOptions       map[string][]sessioncfg.Option
+	optionsProbeMu     sync.Mutex
+	optionsProbeActive bool
+	optionsProbeNext   string
+	currentAgent       *detect.ResolvedAgent
+	previousAgent      *detect.ResolvedAgent
+	connectingClient   *acp.Client
+	connectSeq         int
+	currentPolicy      protocol.AgentPolicy
+	lastAgents         []protocol.AgentInfo
+	hostState          string
 	// stateUpload 是扩展正在分片上传的镜像状态（超过 Native Messaging 单帧上限时走
 	// 分片，见 uistate_wire.go）；单帧形态不经过它。由 h.mu 保护。
 	stateUpload *uiStateUpload
@@ -90,6 +105,20 @@ type Host struct {
 	// editorWindow 是侧栏所在的 VS Code 窗口。连接 Agent 时写进子进程环境，
 	// 每条 prompt 再带一份，避免 Playwright 之类的调用开到别的窗口。
 	editorWindow editorWindow
+
+	connectorStore            *connectors.Store
+	connectorMu               sync.Mutex
+	connectorCtx              context.Context
+	connectorCancel           context.CancelFunc
+	connectorDaemon           *connectors.IPCClient
+	connectorDaemonStatus     map[string]any
+	connectorOnboarding       map[string]any
+	connectorOnboardingCancel context.CancelFunc
+	connectorClientConfig     map[string]string
+	connectorMainOptions      map[string]string
+
+	sessionCmdMu sync.Mutex
+	sessionCmds  map[string]chan sessionctl.Result
 }
 
 // editorWindow is the VS Code window this sidebar lives in. Zero value means the
@@ -109,10 +138,12 @@ func Run() {
 		currentPolicy: protocol.PolicyAsk,
 		hostState:     "starting",
 		catalog:       models.Catalog{ModelConfigID: "model"},
+		modelOptions:  map[string][]sessioncfg.Option{},
 	}
 	h.io = native.New(func(msg map[string]any) {
 		go h.handleExt(msg)
 	})
+	h.initConnectorRuntime()
 	h.main()
 	<-h.io.Done
 	h.mu.Lock()
@@ -127,20 +158,22 @@ func (h *Host) main() {
 	h.setHostState("starting", "")
 	go h.scanAndIdle()
 	go h.pollRelease()
+	go h.initAutomation()
+	h.startSessionCommands()
 }
 
-// pollRelease asks GitHub every half hour. The panel's own load sends
-// release.check with announce set; these ticks only refresh the header button.
-// A failed lookup is logged and not forwarded — the panel must not change.
+// pollRelease asks GitHub every half hour and announces fresh results; the panel
+// throttles automatic update dialogs to once per hour. A failed lookup is logged and
+// not forwarded — the panel must not change.
 func (h *Host) pollRelease() {
 	ticker := time.NewTicker(30 * time.Minute)
 	defer ticker.Stop()
 	for range ticker.C {
-		h.checkRelease(false)
+		h.checkRelease(true, "")
 	}
 }
 
-func (h *Host) checkRelease(announce bool) {
+func (h *Host) checkRelease(announce bool, requestID string) {
 	info, err := release.Latest(8 * time.Second)
 	if err != nil {
 		log.Log("release check failed: " + err.Error())
@@ -155,6 +188,9 @@ func (h *Host) checkRelease(announce bool) {
 	}
 	if announce {
 		msg["announce"] = true
+	}
+	if requestID != "" {
+		msg["requestId"] = requestID
 	}
 	h.send(msg)
 }
@@ -220,6 +256,9 @@ func resolvedFromInfos(infos []protocol.AgentInfo) []detect.ResolvedAgent {
 }
 
 func (h *Host) send(msg any) {
+	if h.io == nil {
+		return
+	}
 	h.io.Send(msg)
 }
 
@@ -232,6 +271,7 @@ func (h *Host) sendModels() {
 		models = []protocol.AgentModel{}
 	}
 	h.send(map[string]any{"type": "models", "models": models, "currentId": current})
+	h.persistAutomationSelection()
 }
 
 func (h *Host) setHostState(state, errText string) {
@@ -247,12 +287,13 @@ func (h *Host) setHostState(state, errText string) {
 
 func (h *Host) sendAgents() {
 	h.mu.Lock()
-	agents := h.lastAgents
+	agents := append([]protocol.AgentInfo{}, h.lastAgents...)
 	var selected string
 	if h.currentAgent != nil {
 		selected = h.currentAgent.Profile.ID
 	}
 	h.mu.Unlock()
+	agents = decorateAgentInfos(agents)
 	if agents == nil {
 		agents = []protocol.AgentInfo{}
 	}
@@ -501,6 +542,7 @@ func (h *Host) connectAgent(providerID string, policy protocol.AgentPolicy) erro
 	h.sendModels()
 	h.sendAgents()
 	h.sendHello()
+	h.syncConnectorMainConfig(map[string]string{"providerId": resolved.Profile.ID})
 	h.setHostState("ready", "")
 	return nil
 }
@@ -673,7 +715,7 @@ func (h *Host) attachClient(runtime *acpRuntime) error {
 		Command: agent.Command,
 		Args:    agent.Args,
 		Cwd:     paths.WorkspaceDir(),
-		Env:     mergeWindowEnv(agent.Profile.Env, win),
+		Env:     mergeWindowEnv(sessionControlEnv(agent.Profile.Env), win),
 		Auth:    agent.Profile.Auth,
 		Profile: agent.Profile,
 	}, acp.Handlers{
@@ -745,7 +787,7 @@ func (h *Host) attachClient(runtime *acpRuntime) error {
 	})
 	client.SetPolicy(policy)
 	client.SetPinnedMode(pinned)
-	client.SetPinnedOptions(pinnedOptions)
+	client.SetPinnedOptionsByModel(pinnedOptions)
 	runtime.client = client
 	h.mu.Lock()
 	runtime.steer = agent.Profile.Caps.Steer
@@ -841,6 +883,10 @@ func (h *Host) openAndAnnounce(runtime *acpRuntime, requestID string, wantID str
 	}
 	paths.WriteSessionID(opened.SessionID)
 	h.absorbSessionOptions(opened)
+	h.applyPendingModel(runtime)
+	// 采用预建/重载会话时客户端上可能已有更新的记忆值（例如用户刚选了配置项但还没绑定
+	// 这条会话）：在这里补落一次，保证推给侧栏的是真实生效值。
+	h.applyPinnedOptions(runtime)
 	h.refreshAgentModes(runtime)
 	h.refreshAgentOptions(runtime)
 	h.mu.Lock()
@@ -851,7 +897,6 @@ func (h *Host) openAndAnnounce(runtime *acpRuntime, requestID string, wantID str
 		h.refreshModels()
 		h.applyFallbackModels()
 	}
-	h.applyPendingModel(runtime)
 	h.send(sessionMessage(opened, requestID))
 	h.sendModels()
 	return opened, nil
@@ -890,6 +935,9 @@ func (h *Host) applyModel(runtime *acpRuntime, modelID string) error {
 	if models.IsUnsetModel(modelID) {
 		h.mu.Lock()
 		h.catalog.CurrentID = modelID
+		if modelID != "" {
+			h.agentModelID = modelID
+		}
 		h.mu.Unlock()
 		return nil
 	}
@@ -908,7 +956,12 @@ func (h *Host) applyModel(runtime *acpRuntime, modelID string) error {
 	overlay.CurrentID = modelID
 	h.mu.Lock()
 	h.catalog = models.MergeCatalog(h.catalog, overlay)
+	h.agentModelID = modelID
 	h.mu.Unlock()
+	if runtime.prepared != nil {
+		runtime.prepared.ConfigOptions = runtime.client.SessionOptions()
+	}
+	h.refreshAgentOptions(runtime)
 	return nil
 }
 
@@ -953,12 +1006,56 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 	case "ui.state.set":
 		h.acceptStateSet(msg)
 		return nil
+	case "sessions.commandResult":
+		h.resolveSessionCommand(msg)
+		return nil
 	case "session.archive":
 		// 归档：先确认正文真的在磁盘上，再把正文从索引里摘掉（见 uistate.ArchiveSessions）。
 		h.archiveSessions(str(msg["requestId"]), archiveIDList(msg["ids"]))
 		return nil
 	case "session.restore":
 		h.restoreSessionBody(str(msg["requestId"]), str(msg["id"]))
+		return nil
+	case "connectors.command":
+		return h.handleConnectorCommand(msg)
+	case "automation.list":
+		h.handleAutomationList(msg)
+		return nil
+	case "automation.models":
+		h.handleAutomationModels(msg)
+		return nil
+	case "automation.cron.save":
+		h.handleAutomationCronSave(msg)
+		return nil
+	case "automation.cron.delete":
+		h.handleAutomationCronDelete(msg)
+		return nil
+	case "automation.cron.setEnabled":
+		h.handleAutomationCronSetEnabled(msg)
+		return nil
+	case "automation.crons.markViewed":
+		h.handleAutomationCronsMarkViewed(msg)
+		return nil
+	case "automation.cron.run":
+		h.handleAutomationCronRun(msg)
+		return nil
+	case "automation.run.get":
+		h.handleAutomationRunGet(msg)
+		return nil
+	case "automation.run.stop":
+		h.handleAutomationRunStop(msg)
+		return nil
+	case "automation.quick.save":
+		h.handleAutomationQuickSave(msg)
+		return nil
+	case "automation.quick.delete":
+		h.handleAutomationQuickDelete(msg)
+		return nil
+	case "automation.quick.setEnabled":
+		h.handleAutomationQuickSetEnabled(msg)
+		return nil
+	case "automation.quick.used":
+		h.handleAutomationQuickUsed(msg)
 		return nil
 	case "workspace.set":
 		return h.setWorkspace(str(msg["cwd"]), str(msg["key"]), str(msg["name"]))
@@ -967,7 +1064,8 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 		return nil
 	case "release.check":
 		announce, _ := msg["announce"].(bool)
-		go h.checkRelease(announce)
+		requestID := str(msg["requestId"])
+		go h.checkRelease(announce, requestID)
 		return nil
 	case "hello":
 		h.sendHello()
@@ -990,6 +1088,9 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 		return nil
 	case "agents.detect":
 		return h.scanAgents()
+	case "agent.setEnabled":
+		h.handleAgentSetEnabled(msg)
+		return nil
 	case "skills.refresh":
 		h.handleSkillsRefresh()
 		return nil
@@ -1000,14 +1101,19 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 			h.pinnedMode = modeID
 			h.mu.Unlock()
 		}
-		if raw, ok := msg["optionValues"]; ok {
-			h.adoptPinnedOptions(optionValuesFromAny(raw))
+		if raw, ok := msg["optionValuesByModel"]; ok {
+			h.adoptPinnedOptions(optionValuesByModelFromAny(raw))
+		} else if raw, ok := msg["optionValues"]; ok {
+			h.adoptPinnedOptions(legacyPinnedOptions(optionValuesFromAny(raw)))
+		} else {
+			// 侧栏没有带任何记忆：清空上一次 Agent 的选择，避免跨 Agent 残留。
+			h.adoptPinnedOptions(nil)
 		}
 		return h.connectAgent(str(msg["providerId"]), protocol.AgentPolicy(str(msg["policy"])))
 	case "agent.setMode":
 		return h.setAgentMode(str(msg["modeId"]), str(msg["sessionId"]))
 	case "agent.setOption":
-		return h.setAgentOption(str(msg["configId"]), str(msg["value"]), str(msg["sessionId"]))
+		return h.setAgentOption(str(msg["configId"]), str(msg["value"]), str(msg["sessionId"]), str(msg["modelId"]))
 	case "agent.cancelConnect":
 		return h.cancelConnect()
 	case "agent.setPolicy":
@@ -1087,11 +1193,23 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 		h.pendingModelID = modelID
 		h.catalog.CurrentID = modelID
 		h.mu.Unlock()
+		if models.IsUnsetModel(modelID) {
+			h.sendModels()
+			return nil
+		}
+		if sessionID == "" {
+			// Virtual sessions (feishu-main and pre-binding composer state) have no
+			// ACP session id. Apply the model to an unbound prepared session or cached
+			// option definitions instead of hijacking a session-bound runtime.
+			h.applyVirtualModel(modelID)
+			h.sendModels()
+			return nil
+		}
 		// 只作用于已持有该会话的进程；找不到就只记 pending（下次打开该会话时
 		// applyPendingModel 会补上）。不得抢别的空闲进程做 session/load——那会
 		// 静默换掉别人会话的绑定，是串戏的源头之一。
 		runtime := h.runtimeBySession(sessionID)
-		if runtime == nil || runtime.prompting || models.IsUnsetModel(modelID) {
+		if runtime == nil || runtime.prompting {
 			h.sendModels()
 			return nil
 		}
@@ -1102,6 +1220,16 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 		return nil
 	case "prompt":
 		return h.handlePrompt(msg)
+	case "title.generate":
+		// Title generation uses a one-shot hidden ACP session and reports its own errors.
+		h.handleTitleGenerate(msg)
+		return nil
+	case "permissions.status":
+		h.handlePermissionsStatus(msg)
+		return nil
+	case "permissions.open":
+		h.handlePermissionsOpen(msg)
+		return nil
 	case "cancel":
 		sessionID := str(msg["sessionId"])
 		if sessionID == "" {
@@ -1291,12 +1419,17 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 					return e
 				}
 				paths.WriteSessionID(opened.SessionID)
+				h.absorbSessionOptions(opened)
+				h.applyPinnedOptions(next)
+				h.refreshAgentModes(next)
+				h.refreshAgentOptions(next)
 				if opened.Created {
 					// session/load 失败时 UseSession 会退回 session/new，这里回一条带
 					// requestId 的会话回执，让侧栏把本地绑定改到新会话上。
 					h.send(sessionMessage(opened, requestID))
 				}
 			}
+			h.applyPinnedOptions(next)
 			next.prompting = true
 			runtime = next
 			return nil
@@ -1311,6 +1444,10 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 		}
 		paths.WriteSessionID(opened.SessionID)
 		h.absorbSessionOptions(opened)
+		h.applyPendingModel(next)
+		h.applyPinnedOptions(next)
+		h.refreshAgentModes(next)
+		h.refreshAgentOptions(next)
 		h.mu.Lock()
 		empty := len(h.catalog.Models) == 0
 		h.mu.Unlock()
@@ -1346,7 +1483,9 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 	if skillPrefix != "" {
 		skillPrefix += "\n\n"
 	}
-	stop, err := runtime.client.Prompt(skillPrefix + windowBlock + currentFile + prefix + str(msg["text"]))
+	permissionHint := h.permissionPromptHint()
+	connectorPreamble := h.connectorPromptPreamble()
+	stop, err := runtime.client.Prompt(skillPrefix + connectorPreamble + automationPromptPreamble() + worktreePromptPreamble() + windowBlock + currentFile + prefix + permissionHint + str(msg["text"]))
 	interrupted, done := h.endPrompt(runtime)
 	if done != nil {
 		close(done)

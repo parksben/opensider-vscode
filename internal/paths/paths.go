@@ -157,6 +157,28 @@ func WorkspaceUIStatePath() string {
 	return filepath.Join(dir, "ui-state.json")
 }
 
+// SessionControlRoot is the root for session command/result files. In VS Code it is the
+// active workspace bucket (falling back to SidebarHome when no workspace is known);
+// Agent-launched CLIs inherit OPENSIDER_SESSION_CONTROL_DIR set by the Host.
+func SessionControlRoot() string {
+	if dir := strings.TrimSpace(os.Getenv("OPENSIDER_SESSION_CONTROL_DIR")); dir != "" {
+		return dir
+	}
+	if dir := WorkspaceStateDir(); dir != "" {
+		return dir
+	}
+	return SidebarHome()
+}
+
+func SessionControlRoots() []string {
+	primary := SessionControlRoot()
+	global := SidebarHome()
+	if primary == global || strings.TrimSpace(primary) == "" {
+		return []string{global}
+	}
+	return []string{primary, global}
+}
+
 // WorkspaceMetaPath records which workspace a bucket belongs to, so the hashed directory
 // name is not the only way to tell.
 func WorkspaceMetaPath() string {
@@ -189,6 +211,36 @@ func LegacyUIStatePath() string { return filepath.Join(SidebarHome(), "ui-state.
 func LegacyClaimPath() string { return filepath.Join(SidebarHome(), "ui-state.json.migrating") }
 
 func RuntimeDir() string { return filepath.Join(SidebarHome(), "runtime") }
+
+func RuntimeBinaryName() string {
+	if runtime.GOOS == "windows" {
+		return "opensider-vscode-host.exe"
+	}
+	return "opensider-vscode-host"
+}
+
+func RuntimeBinaryPath() string {
+	return filepath.Join(RuntimeDir(), "bin", RuntimeBinaryName())
+}
+
+func ConnectorsDir() string       { return filepath.Join(SidebarHome(), "connectors") }
+func ConnectorConfigPath() string { return filepath.Join(ConnectorsDir(), "connectors.json") }
+func ConnectorStateDir() string   { return filepath.Join(ConnectorsDir(), "state") }
+func ConnectorFeishuDir() string  { return filepath.Join(ConnectorStateDir(), "feishu") }
+func ConnectorJournalDir() string { return filepath.Join(ConnectorFeishuDir(), "journal") }
+func ConnectorMediaDir() string   { return filepath.Join(ConnectorFeishuDir(), "media") }
+func ConnectorDaemonLogPath() string {
+	return filepath.Join(ConnectorsDir(), "daemon.log")
+}
+func ConnectorDaemonSocketPath() string {
+	return filepath.Join(ConnectorsDir(), "daemon.sock")
+}
+func ConnectorDaemonAddrPath() string {
+	return filepath.Join(ConnectorsDir(), "daemon.addr")
+}
+func ConnectorDaemonLockPath() string {
+	return filepath.Join(ConnectorsDir(), "daemon.lock")
+}
 
 // AgentNativeDir is a stable TMPDIR for one Agent CLI so macOS Gatekeeper does not
 // treat every extract of the same .node as a new file.

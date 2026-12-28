@@ -211,6 +211,7 @@ export type AgentInfo = {
   installed: boolean;
   hint?: string;
   caps: AgentCaps;
+  disabled?: boolean;
 };
 
 export type AgentProgress = {
@@ -252,14 +253,123 @@ export type CodeAttachment = {
   text: string;
 };
 
+export type ConnectorView = {
+  id: string;
+  kind: "builtin" | "custom";
+  name: string;
+  description: string;
+  instructions?: string;
+  icon: string;
+  enabled: boolean;
+  configured: boolean;
+  config: Record<string, string>;
+  credentialKeys?: string[];
+  credentialSet?: Record<string, boolean>;
+  createdAt?: number;
+  updatedAt?: number;
+};
+
+export type FeishuBinding = {
+  chatId: string;
+  name: string;
+  sessionId: string;
+  origin: "session" | "bridge" | "external" | string;
+  canDissolve?: boolean;
+  cwd?: string;
+  providerId?: string;
+  modelId?: string;
+  acpSessionId?: string;
+  acpSessionProvider?: string;
+  respondToAll: boolean;
+  respondToOthers?: boolean;
+  memberCount: number;
+  humans?: string[];
+  humanNames?: Record<string, string>;
+  bots?: string[];
+  multiUserNotified?: boolean;
+  createdAt: number;
+  updatedAt?: number;
+};
+
+export type FeishuState = {
+  ownerOpenId?: string;
+  ownerName?: string;
+  mainChatId?: string;
+  mainWelcomeSent?: boolean;
+  mainProviderId?: string;
+  mainModelId?: string;
+  mainAcpSessionId?: string;
+  mainAcpSessionProvider?: string;
+  mainNeedsContext?: boolean;
+  mainLastNoticeId?: string;
+  bindings?: Record<string, FeishuBinding>;
+};
+
+export type ConnectorJournalAttachment = { name: string; path: string };
+
+export type ConnectorJournalEvent = {
+  type: "message" | "binding";
+  id?: string;
+  role?: "user" | "assistant";
+  text?: string;
+  attachments?: ConnectorJournalAttachment[];
+  sender?: string;
+  source?: string;
+  createdAt?: string;
+  sessionId?: string;
+  acpSessionId?: string;
+  acpSessionProvider?: string;
+  providerId?: string;
+  modelId?: string;
+  cwd?: string;
+  chatId?: string;
+  removedChatIds?: string[];
+};
+
+export type ConnectorOnboarding = {
+  connector: "feishu" | "meegle";
+  step: string;
+  mode?: string;
+  appId?: string;
+  profile?: string;
+  host?: string;
+  creationUrl?: string;
+  permissionLink?: string;
+  authUrl?: string;
+  userCode?: string;
+  error?: string;
+  permissionsError?: string;
+  daemonWarning?: string;
+  warnings?: string[];
+  manual?: boolean;
+  ownerName?: string;
+  updatedAt?: number;
+};
+
+export type DaemonStatus = {
+  running?: boolean;
+  startedAt?: number;
+  feishu?: {
+    enabled?: boolean;
+    configured?: boolean;
+    profile?: string;
+    ready?: Record<string, boolean>;
+    error?: string;
+    botOpenId?: string;
+    botName?: string;
+    botAppId?: string;
+  };
+};
+
 export type ExtToHost =
   | { type: "hello" }
+  | { type: "connectors.command"; requestId?: string; command: string; payload?: Record<string, unknown> }
   /**
    * Ask the host to read the latest GitHub Release.
    * `announce` is the panel's first check after it loads: a newer tag should open the
    * update dialog. Later polls omit it and only refresh the header button.
    */
-  | { type: "release.check"; announce?: boolean }
+  | { type: "release.check"; announce?: boolean; requestId?: string }
   /**
    * `cwd` is where an ACP session runs and follows the active editor in a multi-root
    * workspace. `key` is the window's stable identity and is what persisted state is
@@ -272,19 +382,22 @@ export type ExtToHost =
    */
   | { type: "window.set"; window: EditorWindow }
   | { type: "agents.detect" }
+  | { type: "agent.setEnabled"; requestId: string; id: string; enabled: boolean }
   | { type: "skills.refresh" }
   | {
       type: "agent.connect";
       providerId: string;
       policy?: AgentPolicy;
       modeId?: string;
-      /** The panel's remembered config-option values for this agent (configId → value). */
+      /** Legacy flat remembered values (configId → value); sent by older panels. */
       optionValues?: Record<string, string>;
+      /** Remembered config-option values per model (modelId → configId → value). */
+      optionValuesByModel?: Record<string, Record<string, string>>;
     }
   | { type: "agent.cancelConnect" }
   | { type: "agent.setPolicy"; policy: AgentPolicy }
   | { type: "agent.setMode"; modeId: string; sessionId?: string }
-  | { type: "agent.setOption"; configId: string; value: string; sessionId?: string }
+  | { type: "agent.setOption"; configId: string; value: string; sessionId?: string; modelId?: string }
   | {
       type: "prompt";
       text: string;
@@ -316,6 +429,12 @@ export type ExtToHost =
       currentWindow?: EditorWindow;
       /** 「立即发送」：该会话正在跑就先取消它，等它收尾再开始这一轮。 */
       interrupt?: boolean;
+      /** Extension-only metadata used to rebuild the active turn after a panel refresh/detach. */
+      localSessionId?: string;
+      messageId?: string;
+      userText?: string;
+      userAttachments?: AttachmentItem[];
+      modelId?: string;
     }
   | { type: "cancel"; sessionId?: string }
   | { type: "session.new"; requestId?: string }
@@ -334,6 +453,18 @@ export type ExtToHost =
   | { type: "fs.upload"; requestId: string; name: string; dir?: string; base64: string }
   | { type: "fs.save"; requestId: string; name?: string; imageBase64: string; mime: "image/jpeg" }
   | { type: "fs.preview"; requestId: string; path: string }
+  /**
+   * Ask the host to summarize a session title in an isolated one-shot ACP session.
+   * Older hosts reply `host.unsupported`; the extension treats that as a silent failure.
+   */
+  | { type: "title.generate"; requestId: string; prompt: string }
+  | { type: "permissions.status"; requestId: string; locale?: string }
+  | {
+      type: "permissions.open";
+      requestId: string;
+      locale?: string;
+      capabilities?: SystemPermission[];
+    }
   | { type: "model.set"; modelId: string; sessionId?: string }
   | {
       type: "permission.reply";
@@ -341,22 +472,188 @@ export type ExtToHost =
       outcome: { outcome: "selected"; optionId: string } | { outcome: "cancelled" };
     }
   | { type: "cursor.reply"; id: number; result: unknown }
+  | { type: "automation.list"; requestId?: string }
+  | { type: "automation.models"; requestId: string; providerId: string }
+  | { type: "automation.cron.save"; requestId?: string; job: AutomationCronJobInput }
+  | { type: "automation.cron.delete"; requestId?: string; id: string }
+  | { type: "automation.cron.setEnabled"; requestId?: string; id: string; enabled: boolean }
+  | { type: "automation.crons.markViewed"; requestId?: string }
+  | { type: "automation.cron.run"; requestId?: string; id: string }
+  | { type: "automation.run.get"; requestId: string; jobId: string; runId: string }
+  | { type: "automation.run.stop"; requestId?: string; jobId: string; runId: string }
+  | { type: "automation.quick.save"; requestId?: string; item: AutomationQuickInput }
+  | { type: "automation.quick.delete"; requestId?: string; id: string }
+  | { type: "automation.quick.setEnabled"; requestId?: string; id: string; enabled: boolean }
+  | { type: "automation.quick.used"; requestId?: string; name: string }
   | { type: "ui.state.set"; state: Record<string, unknown> }
-  | { type: "ui.state.set"; index: number; total: number; data: string };
+  | { type: "ui.state.set"; index: number; total: number; data: string }
+  | { type: "sessions.commandResult"; id: string; ok: boolean; data?: unknown; error?: string };
+
+export type SystemPermission = "microphone" | "screen" | "accessibility" | "automation";
+export type SystemPermissionStatus =
+  | "granted"
+  | "needs_action"
+  | "not_required"
+  | "unknown"
+  | "unsupported";
+
+export type SystemPermissionRow = {
+  capability: SystemPermission;
+  status: SystemPermissionStatus;
+  detail?: string;
+  action?: string;
+};
+
+export type SystemPermissionsReport = {
+  platform: string;
+  helperPath?: string;
+  nativeHelper?: boolean;
+  rows: SystemPermissionRow[];
+  note?: string;
+  opened?: boolean;
+  error?: string;
+};
+
+
+export type AutomationScheduleKind = "cron" | "once";
+
+export type AutomationRunSummary = {
+  id: string;
+  at: number;
+  startedAt?: number;
+  finishedAt?: number;
+  trigger?: string;
+  running?: boolean;
+  ok?: boolean;
+  skipped?: boolean;
+  error?: string;
+  durationMs?: number;
+  finalText?: string;
+};
+
+export type AutomationCronJob = {
+  id: string;
+  name: string;
+  prompt: string;
+  scheduleKind: AutomationScheduleKind;
+  cron?: string;
+  runAt?: number;
+  enabled: boolean;
+  providerId: string;
+  modelId?: string;
+  workspace?: string;
+  createdAt?: number;
+  updatedAt?: number;
+  runCount?: number;
+  lastRunAt?: number;
+  lastRunStatus?: string;
+  lastError?: string;
+  nextRunAt?: number;
+  runs?: AutomationRunSummary[];
+};
+
+export type AutomationCronJobInput = {
+  id?: string;
+  name: string;
+  prompt: string;
+  scheduleKind: AutomationScheduleKind;
+  cron?: string;
+  runAt?: number;
+  enabled: boolean;
+  providerId: string;
+  modelId?: string;
+  workspace?: string;
+};
+
+export type AutomationQuickCommand = {
+  id: string;
+  name: string;
+  content: string;
+  enabled: boolean;
+  createdAt?: number;
+  updatedAt?: number;
+  lastUsedAt?: number;
+};
+
+export type AutomationQuickInput = {
+  id?: string;
+  name: string;
+  content: string;
+  enabled: boolean;
+};
+
+export type AutomationState = {
+  crons: AutomationCronJob[];
+  quicks: AutomationQuickCommand[];
+  hasUnseenRuns?: boolean;
+};
+
+export type AutomationRunEvent = {
+  kind: "text" | "tool" | "status" | "error" | string;
+  at?: number;
+  text?: string;
+  title?: string;
+  status?: string;
+  toolCallId?: string;
+  toolName?: string;
+  detail?: string;
+};
+
+export type AutomationRunRecord = {
+  id: string;
+  jobId: string;
+  jobName?: string;
+  prompt?: string;
+  trigger?: string;
+  at: number;
+  startedAt?: number;
+  finishedAt?: number;
+  running?: boolean;
+  ok?: boolean;
+  skipped?: boolean;
+  error?: string;
+  durationMs?: number;
+  finalText?: string;
+  events: AutomationRunEvent[];
+};
 
 export type HostStatusState = "starting" | "idle" | "connecting" | "ready" | "error" | "missing";
 
 export type FsPickMode = "mixed" | "files" | "folders";
 
+export type AcpUpdateMessage = { type: "update"; update: Record<string, unknown>; sessionId?: string };
+
+export type TurnReplayPrompt = {
+  messageId?: string;
+  text?: string;
+  attachments?: AttachmentItem[];
+};
+
+export type TurnReplaySnapshot = {
+  localSessionId?: string;
+  running: boolean;
+  startedAt?: number;
+  durationMs?: number;
+  modelId?: string;
+  prompt?: TurnReplayPrompt;
+};
+
+export type FeishuReplayUpdate = {
+  assistantId?: string;
+  modelId?: string;
+  update: Record<string, unknown>;
+};
+
 export type HostToExt =
   | { type: "hello"; workspace: string; agentPath: string; providerId?: string; version?: string }
-  | { type: "release"; version?: string; latest?: string; checkedAt?: string; announce?: boolean }
+  | { type: "release"; version?: string; latest?: string; checkedAt?: string; announce?: boolean; requestId?: string }
   | { type: "ui.state"; state: Record<string, unknown> | null }
   | { type: "ui.state"; index: number; total: number; data: string }
   /** 镜像落盘回执：`savedAt` 原样带回面板写的那份状态的时间戳，用来配对归档请求。 */
   | { type: "ui.state.saved"; savedAt?: string; ok?: boolean; error?: string }
   | { type: "status"; state: HostStatusState; error?: string }
   | { type: "agents"; agents: AgentInfo[]; selectedId?: string }
+  | { type: "agent.enableResult"; requestId: string; id: string; enabled: boolean; ok: boolean; error?: string }
   | { type: "agent.progress"; progress: AgentProgress }
   | { type: "session"; sessionId: string; replay?: boolean; created?: boolean; forked?: boolean; running?: boolean; requestId?: string }
   /** 归档正文分片；error 非空时没有 data。拼法同 ui.state 的 StateChunkSink。 */
@@ -377,7 +674,25 @@ export type HostToExt =
       skipped?: string[];
       error?: string;
     }
-  | { type: "update"; update: Record<string, unknown>; sessionId?: string }
+  | AcpUpdateMessage
+  | {
+      type: "turn.replay";
+      sessionId: string;
+      updates: AcpUpdateMessage[];
+      messages?: HostToExt[];
+      snapshot?: TurnReplaySnapshot;
+    }
+  | { type: "turns.running"; sessionIds: string[] }
+  | {
+      type: "connectors.feishuReplay";
+      sessionId: string;
+      running: boolean;
+      startedAt?: number;
+      durationMs?: number;
+      updates: FeishuReplayUpdate[];
+      messages?: ConnectorJournalEvent[];
+    }
+  | { type: "replay.done" }
   | { type: "permission"; id: number; params: Record<string, unknown>; sessionId?: string }
   | { type: "cursor"; id?: number; method: string; params: Record<string, unknown>; sessionId?: string }
   | { type: "turn.end"; stopReason: string; sessionId?: string; error?: string; interrupted?: boolean }
@@ -401,8 +716,59 @@ export type HostToExt =
       /** False when there is nothing to switch (fewer than two modes advertised). */
       available: boolean;
     }
-  | { type: "agentOptions"; options: AgentOption[] }
+  | { type: "agentOptions"; modelId?: string; options: AgentOption[] }
   | { type: "skills"; items: SkillItem[] }
+  | {
+      type: "automation.state";
+      requestId?: string;
+      crons: AutomationCronJob[];
+      quicks: AutomationQuickCommand[];
+      hasUnseenRuns?: boolean;
+      agents?: AgentInfo[];
+      models?: AgentModel[];
+      currentProviderId?: string;
+      defaults?: { providerId?: string; modelId?: string };
+      workspace?: string;
+      error?: string;
+      savedId?: string;
+    }
+  | {
+      type: "automation.models";
+      requestId: string;
+      providerId: string;
+      models: AgentModel[];
+      error?: string;
+    }
+  | {
+      type: "automation.run";
+      requestId: string;
+      jobId: string;
+      runId: string;
+      run?: AutomationRunRecord;
+      error?: string;
+    }
+  | { type: "title.generated"; requestId: string; title?: string; error?: string }
+  | {
+      type: "connectors.state";
+      views: ConnectorView[];
+      secretBackend: string;
+      feishu: { bindings: FeishuBinding[]; state: FeishuState | null; enabled: boolean };
+      journals: Record<string, ConnectorJournalEvent[]>;
+      onboarding?: ConnectorOnboarding | null;
+      daemon?: DaemonStatus;
+    }
+  | {
+      type: "connectors.actionResult";
+      requestId?: string;
+      command?: string;
+      ok: boolean;
+      data?: unknown;
+      error?: string;
+    }
+  | { type: "connectors.onboarding"; onboarding: ConnectorOnboarding }
+  | { type: "connectors.daemonEvent"; event: string; payload?: unknown }
+  | { type: "sessions.command"; id: string; action: string; args?: Record<string, unknown> }
+  | { type: "permissions.report"; requestId?: string; report: SystemPermissionsReport }
   | { type: "fs.picked"; requestId: string; items: AttachmentItem[]; cancelled?: boolean; error?: string }
   | { type: "fs.saved"; requestId: string; items: AttachmentItem[]; error?: string }
   | { type: "fs.uploaded"; requestId: string; items: AttachmentItem[]; error?: string }

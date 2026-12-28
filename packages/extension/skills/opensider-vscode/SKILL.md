@@ -14,6 +14,8 @@ description: Install, update or uninstall the OpenSider for VSCode extension, an
 | uninstall / remove | [uninstall.md](./uninstall.md) |
 | "no agent found" / set up an agent CLI | the rest of this file |
 
+After a successful install or update is verified, read [support.md](./support.md) once for the project's single star / issue-feedback invitation. Do not show it after failures or more than once.
+
 The rest of this file sets up a local ACP agent CLI, which is what the sidebar drives
 once the extension is installed.
 
@@ -93,3 +95,24 @@ exit immediately. If a CLI starts but the sidebar still cannot use it, read
 
 Tell the user which agents are ready, then have them reopen the OpenSider view in
 VS Code (or run "Developer: Reload Window"). The sidebar rescans on every start.
+
+## System permissions (macOS / Windows / Linux)
+
+The sidebar and its **Settings → System permissions** panel use the same rules. Never
+tell the user to drag the bare host binary, VS Code, or Chrome into a permission list.
+
+- **macOS** — microphone, screen recording, accessibility, and Apple Events automation
+  belong to `OpenSider Permission Helper.app` under `~/.opensider/runtime/`, not to the
+  bare host or VS Code. The host's `permissions status|ensure|open|run` subcommands and
+  the settings panel open a Helper window whose row buttons request permissions and open
+  the matching System Settings pane; Automation uses the system prompt, while
+  drag-capable panes also accept the draggable Helper icon. Run permission-sensitive
+  commands through `permissions run -- <command> [args...]` so TCC attributes them to the
+  Helper; updating may require granting again.
+- **Windows** — screen capture and UI automation need no per-app grant; microphone access
+  is a global privacy setting. `permissions status` diagnoses it and
+  `permissions open microphone` opens Windows microphone privacy settings; elevation
+  uses standard UAC.
+- **Linux** — there is no unified permission dialog. `permissions status` reports X11 vs
+  Wayland, `xdg-desktop-portal` ScreenCast, `ydotool`/uinput or AT-SPI, and
+  PipeWire/PulseAudio requirements; guide the user from that report.

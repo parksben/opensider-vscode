@@ -16,12 +16,15 @@ export function ModalShell({
   locale,
   title,
   onClose,
+  leading,
   container,
   children,
 }: {
   locale: Locale;
   title: string;
   onClose: () => void;
+  /** Optional control before the title (for example a drill-down back button). */
+  leading?: ReactNode;
   /**
    * Where the overlay mounts. Defaults to `document.body` (the whole webview).
    * The shots harness passes the emulated panel so the modal covers the panel,
@@ -33,6 +36,8 @@ export function ModalShell({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
+      // 全屏编辑器的模糊蒙层与未保存确认浮在模态框之上，由它们自己处理 Esc。
+      if (document.querySelector("[data-fullscreen-editor-active]")) return;
       // 面板里可能还有别的 Esc 处理（输入框、菜单），别让它们抢走。
       event.stopImmediatePropagation();
       onClose();
@@ -56,7 +61,10 @@ export function ModalShell({
         className="flex max-h-full w-full max-w-[22rem] flex-col overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--panel)] shadow-xl"
       >
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--line)] px-3 py-2.5">
-          <span className="min-w-0 truncate text-[12.5px] font-medium text-[var(--text)]">{title}</span>
+          <div className="flex min-w-0 items-center gap-1">
+            {leading}
+            <span className="min-w-0 truncate text-[12.5px] font-medium text-[var(--text)]">{title}</span>
+          </div>
           <IconButton
             label={t(locale, "previewClose")}
             onClick={onClose}

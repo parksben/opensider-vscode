@@ -1,16 +1,20 @@
-import { Archive, ArchiveRestore, ChevronDown, ChevronRight, GitFork, MessageSquare, Monitor, Moon, Pencil, Pin, Plus, Settings, Sun, Trash2, type LucideIcon } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronDown, ChevronRight, GitFork, Pencil, Pin, Plus, Trash2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import type { Locale, MessageKey } from "../i18n";
 import { t } from "../i18n";
 import { clampSessionDrawerWidth, isPlaceholderTitle, SESSION_DRAWER_MAX, SESSION_DRAWER_MIN, type Session } from "../persist";
 import { groupSessions, type SessionGroupId } from "../session-groups";
-import type { ThemePreference } from "../theme";
-import { releaseCheckLabelKey, type ReleaseCheckState } from "../version";
 import { ConfirmPopover } from "./ConfirmPopover";
+import { FeishuIcon } from "./brand-icons";
 import { IconButton } from "./IconButton";
+import { OverlayScrollArea } from "./OverlayScrollbar";
 import { RippleButton } from "./RippleButton";
 
-type DrawerTab = "sessions" | "settings";
+const OVERLAY_HOVER_RIGHT_BLEED = 4;
+
+function insideOverlayHoverBounds(rect: DOMRect, x: number, y: number): boolean {
+  return x >= rect.left && x <= rect.right + OVERLAY_HOVER_RIGHT_BLEED && y >= rect.top && y <= rect.bottom;
+}
 
 const GROUP_KEYS = {
   pinned: "sessionGroupPinned",
@@ -20,6 +24,15 @@ const GROUP_KEYS = {
   archived: "sessionGroupArchived",
 } as const satisfies Record<SessionGroupId, MessageKey>;
 
+type ResizeDrag = {
+  pointerId: number;
+  startX: number;
+  startWidth: number;
+  latestWidth: number;
+  frame: number;
+  handle: HTMLDivElement | null;
+};
+
 /** Undo the body-level styles the resize drag sets, so they cannot outlive it. */
 function clearResizeBodyStyles(): void {
   document.body.style.removeProperty("cursor");
@@ -27,6 +40,7 @@ function clearResizeBodyStyles(): void {
 }
 
 function displayTitle(session: Session, locale: Locale): string {
+  if (session.feishuMain) return t(locale, "feishuMainTitle");
   return isPlaceholderTitle(session.title) ? t(locale, "untitled") : session.title.trim();
 }
 
@@ -55,7 +69,6 @@ function formatSessionWhen(iso: string, locale: Locale): string {
 
 export function SessionDrawer({
   locale,
-  theme,
   width,
   sessions,
   selectedId,
@@ -68,15 +81,12 @@ export function SessionDrawer({
   onRestore,
   onNewSession,
   onClose,
-  onLocale,
-  onTheme,
-  versions,
-  checkState,
-  onCheckUpdate,
-  onShowUninstall,
+  variant = "sidebar",
+  open = true,
+  onHoverEnter,
+  onHoverLeave,
 }: {
   locale: Locale;
-  theme: ThemePreference;
   width: number;
   sessions: Session[];
   selectedId: string;
@@ -88,18 +98,13 @@ export function SessionDrawer({
   onPin: (id: string) => void;
   onRestore: (id: string) => void;
   onNewSession: () => void;
-  onClose: () => void;
-  onLocale: (locale: Locale) => void;
-  onTheme: (theme: ThemePreference) => void;
-  /** Extension, host and latest release versions (unknown ones are omitted). */
-  versions: { extension: string; host?: string; latest?: string };
-  /** Manual "check for updates" feedback. */
-  checkState: ReleaseCheckState;
-  onCheckUpdate: () => void;
-  onShowUninstall: () => void;
+  onClose?: () => void;
+  variant?: "sidebar" | "overlay";
+  open?: boolean;
+  onHoverEnter?: () => void;
+  onHoverLeave?: () => void;
 }) {
   const label = (key: MessageKey) => t(locale, key);
-  const [tab, setTab] = useState<DrawerTab>("sessions");
   const [query, setQuery] = useState("");
   const [highlightId, setHighlightId] = useState(selectedId);
   const [editingId, setEditingId] = useState<string>();
@@ -112,7 +117,9 @@ export function SessionDrawer({
   const listRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLElement>(null);
   const confirmIgnoreRef = useRef<HTMLElement | null>(null);
-  const dragRef = useRef<{ startX: number; startWidth: number } | undefined>(undefined);
+  const dragRef = useRef<ResizeDrag | undefined>(undefined);
+  const onWidthRef = useRef(onWidth);
+  onWidthRef.current = onWidth;
 
   const deleteAnchor = (id?: string) =>
     (id ? listRef.current?.querySelector<HTMLElement>(`[data-delete-anchor="${CSS.escape(id)}"]`) : null) ?? null;
@@ -151,13 +158,6 @@ export function SessionDrawer({
   };
 
   useEffect(() => {
-    if (tab !== "sessions") return;
-    const focus = () => filterRef.current?.focus();
-    const frame = requestAnimationFrame(focus);
-    return () => cancelAnimationFrame(frame);
-  }, [tab]);
-
-  useEffect(() => {
     setHighlightId((id) => (visible.some((session) => session.id === id) ? id : (selectedId || visible[0]?.id || "")));
   }, [selectedId, visible]);
 
@@ -180,10 +180,10 @@ export function SessionDrawer({
           onFilterChange("");
           return;
         }
-        if (!inField) onClose();
+        if (!inField) onClose?.();
         return;
       }
-      if (tab !== "sessions" || !inDrawer || editingId) return;
+      if (!inDrawer || editingId) return;
       if (event.key === "ArrowDown") {
         event.preventDefault();
         moveHighlight(1);
@@ -202,7 +202,7 @@ export function SessionDrawer({
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [confirmDelete, editingId, highlightId, onClose, onSelect, query, tab, visible]);
+  }, [confirmDelete, editingId, highlightId, onClose, onSelect, query, visible]);
 
   useEffect(() => {
     if (confirmDelete && !sessions.some((session) => session.id === confirmDelete.id)) {
@@ -213,38 +213,65 @@ export function SessionDrawer({
 
   useLayoutEffect(() => {
     if (!highlightId) return;
-    const item = listRef.current?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(highlightId)}"]`);
-    item?.scrollIntoView({ block: "nearest" });
+    const list = listRef.current;
+    const item = list?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(highlightId)}"]`);
+    if (!list || !item) return;
+    // Scroll only the list vertically: scrollIntoView also scrolls horizontally, which
+    // pulls the overflow-hidden overlay container sideways while the drawer is translated off-screen.
+    const listRect = list.getBoundingClientRect();
+    const itemRect = item.getBoundingClientRect();
+    if (itemRect.top < listRect.top) list.scrollTop -= listRect.top - itemRect.top;
+    else if (itemRect.bottom > listRect.bottom) list.scrollTop += itemRect.bottom - listRect.bottom;
   }, [highlightId]);
 
   useEffect(() => {
-    const onResize = () => onWidth(clampSessionDrawerWidth(width));
+    const onResize = () => onWidthRef.current(clampSessionDrawerWidth(dragRef.current?.latestWidth ?? width));
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
-  }, [onWidth, width]);
+  }, [width]);
 
   useEffect(() => clearResizeBodyStyles, []);
 
   useEffect(() => {
+    const applyWidth = (drag: ResizeDrag) => {
+      if (rootRef.current) rootRef.current.style.width = `${drag.latestWidth}px`;
+      drag.handle?.setAttribute("aria-valuenow", String(drag.latestWidth));
+    };
+    const commit = (drag: ResizeDrag) => {
+      if (drag.frame) {
+        window.cancelAnimationFrame(drag.frame);
+        drag.frame = 0;
+      }
+      applyWidth(drag);
+      onWidthRef.current(clampSessionDrawerWidth(drag.latestWidth));
+      setDragging(false);
+      dragRef.current = undefined;
+      clearResizeBodyStyles();
+    };
     const move = (event: globalThis.PointerEvent) => {
       const drag = dragRef.current;
-      if (!drag) return;
-      onWidth(clampSessionDrawerWidth(drag.startWidth + (drag.startX - event.clientX)));
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      const nextWidth = clampSessionDrawerWidth(drag.startWidth + (event.clientX - drag.startX));
+      if (nextWidth === drag.latestWidth) return;
+      drag.latestWidth = nextWidth;
+      if (drag.frame) return;
+      drag.frame = window.requestAnimationFrame(() => {
+        drag.frame = 0;
+        if (dragRef.current !== drag) return;
+        applyWidth(drag);
+      });
     };
-    const stop = () => {
-      if (!dragRef.current) return;
-      dragRef.current = undefined;
-      setDragging(false);
-      clearResizeBodyStyles();
+    const stop = (event: globalThis.PointerEvent) => {
+      const drag = dragRef.current;
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      commit(drag);
     };
     // 拖拽期间 body 上的 `user-select: none` 必须能收回来。指针移出 iframe（拖进编辑器/窗口外）
     // 时本帧收不到 pointerup，样式就永久留在 body 上，之后整个面板都划不了词。pointer capture
-    // 会把后续事件重定向回分隔条，blur 兜住窗口失焦，卸载时由上面那个 effect 清一次。
+    // 会把后续事件重定向回分隔条，blur 兜住窗口失焦，卸载时由下面 cleanup 清一次。
     const onBlur = () => {
-      if (!dragRef.current) return;
-      dragRef.current = undefined;
-      setDragging(false);
-      clearResizeBodyStyles();
+      const drag = dragRef.current;
+      if (drag) commit(drag);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", stop);
@@ -255,12 +282,26 @@ export function SessionDrawer({
       window.removeEventListener("pointerup", stop);
       window.removeEventListener("pointercancel", stop);
       window.removeEventListener("blur", onBlur);
+      const drag = dragRef.current;
+      if (drag) {
+        if (drag.frame) window.cancelAnimationFrame(drag.frame);
+        dragRef.current = undefined;
+      }
+      clearResizeBodyStyles();
     };
-  }, [onWidth]);
+  }, []);
 
   const startResize = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || dragRef.current) return;
     event.preventDefault();
-    dragRef.current = { startX: event.clientX, startWidth: width };
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startWidth: width,
+      latestWidth: width,
+      frame: 0,
+      handle: event.currentTarget,
+    };
     setDragging(true);
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
@@ -272,21 +313,77 @@ export function SessionDrawer({
     }
   };
 
+  const interactionHold = variant === "overlay" && (Boolean(confirmDelete) || Boolean(editingId) || dragging);
+  const wasHeldRef = useRef(false);
+  useEffect(() => {
+    if (variant !== "overlay") return;
+    if (interactionHold) {
+      wasHeldRef.current = true;
+      return;
+    }
+    if (!wasHeldRef.current) return;
+    wasHeldRef.current = false;
+    if (rootRef.current && !rootRef.current.matches(":hover")) onHoverLeave?.();
+  }, [interactionHold, variant, onHoverLeave]);
+
+  const pointerInsideRef = useRef(true);
+  useEffect(() => {
+    if (variant !== "overlay" || !open) return;
+    pointerInsideRef.current = true;
+    const onMove = (event: globalThis.PointerEvent) => {
+      const root = rootRef.current;
+      if (!root) return;
+      const rect = root.getBoundingClientRect();
+      const inside = insideOverlayHoverBounds(rect, event.clientX, event.clientY);
+      if (inside) {
+        pointerInsideRef.current = true;
+        onHoverEnter?.();
+        return;
+      }
+      if (!pointerInsideRef.current) return;
+      pointerInsideRef.current = false;
+      if (!interactionHold && !dragRef.current) onHoverLeave?.();
+    };
+    window.addEventListener("pointermove", onMove);
+    return () => window.removeEventListener("pointermove", onMove);
+  }, [interactionHold, onHoverEnter, onHoverLeave, open, variant]);
+
+  const displayedWidth = dragRef.current?.latestWidth ?? width;
+
   return (
     <aside
       ref={rootRef}
       role="complementary"
-      aria-label={tab === "settings" ? label("drawerTabSettings") : label("drawerTabSessions")}
-      style={{ width }}
-      className={`relative flex h-full min-h-0 shrink-0 flex-col border-l border-[var(--line)] bg-[var(--panel)] ${
-        dragging ? "" : "transition-[width] duration-150 ease-out"
+      aria-label={label("drawerTabSessions")}
+      aria-hidden={variant === "overlay" && !open ? true : undefined}
+      inert={variant === "overlay" && !open ? true : undefined}
+      style={{ width: displayedWidth }}
+      onPointerEnter={() => {
+        if (variant === "overlay") onHoverEnter?.();
+      }}
+      onPointerLeave={(event) => {
+        if (variant !== "overlay" || interactionHold || dragRef.current) return;
+        const root = rootRef.current;
+        if (root && insideOverlayHoverBounds(root.getBoundingClientRect(), event.clientX, event.clientY)) return;
+        onHoverLeave?.();
+      }}
+      className={`flex h-full min-h-0 flex-col ${
+        variant === "overlay"
+          ? `cs-drawer-overlay fixed inset-y-0 left-0 z-30 max-w-[calc(100%-60px)] shadow-2xl [transition:translate_300ms_ease-out,opacity_300ms_ease-out] ${
+              open ? "pointer-events-auto translate-x-0 opacity-100" : "pointer-events-none -translate-x-full opacity-0"
+            }`
+          : `cs-drawer-sidebar relative z-20 shrink-0 translate-x-0 bg-[var(--surface)] ${
+              dragging
+                ? "[transition:translate_300ms_ease-out]"
+                : "[transition:translate_300ms_ease-out,width_150ms_ease-out]"
+            }`
       }`}
     >
       <div
         role="separator"
         aria-orientation="vertical"
         aria-label={label("resizeSessionSidebar")}
-        aria-valuenow={width}
+        aria-valuenow={displayedWidth}
         aria-valuemin={SESSION_DRAWER_MIN}
         aria-valuemax={SESSION_DRAWER_MAX}
         tabIndex={0}
@@ -294,69 +391,22 @@ export function SessionDrawer({
         onKeyDown={(event) => {
           if (event.key === "ArrowLeft") {
             event.preventDefault();
-            onWidth(clampSessionDrawerWidth(width + 16));
+            onWidth(clampSessionDrawerWidth(width - 16));
           }
           if (event.key === "ArrowRight") {
             event.preventDefault();
-            onWidth(clampSessionDrawerWidth(width - 16));
+            onWidth(clampSessionDrawerWidth(width + 16));
           }
         }}
-        className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none before:absolute before:inset-y-0 before:left-[3px] before:w-px before:bg-transparent hover:before:bg-[var(--brass)]"
-      />
-      <div
-        className={`pointer-events-none absolute inset-y-0 left-0 w-px ${
-          dragging ? "bg-[var(--brass)]" : "bg-transparent"
+        className={`absolute inset-y-0 -right-1 z-20 w-2 cursor-col-resize touch-none before:absolute before:inset-y-0 before:right-[3px] before:w-px before:bg-transparent ${
+          variant === "overlay" ? "hover:before:bg-[var(--brass)]" : ""
         }`}
       />
-      <div className="flex shrink-0 border-b border-[var(--line)]">
-        {(["sessions", "settings"] as const).map((id) => {
-          const active = tab === id;
-          return (
-            <RippleButton
-              key={id}
-              onClick={() => setTab(id)}
-              aria-selected={active}
-              className={`flex flex-1 items-center justify-center gap-1 px-2.5 py-2 text-[12px] ${
-                active ? "bg-[var(--hover-strong)] text-[var(--text)]" : "text-[var(--muted)]"
-              }`}
-            >
-              {id === "sessions" ? <MessageSquare size={13} /> : <Settings size={13} />}
-              {label(id === "sessions" ? "drawerTabSessions" : "drawerTabSettings")}
-            </RippleButton>
-          );
-        })}
-      </div>
-      {tab === "settings" ? (
-        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 py-3">
-          <PrefixedSelect
-            label={label("settingTheme")}
-            value={theme}
-            options={[
-              { id: "light", name: label("themeLight"), icon: Sun },
-              { id: "dark", name: label("themeDark"), icon: Moon },
-              { id: "system", name: label("themeSystem"), icon: Monitor },
-            ]}
-            onChange={onTheme}
-          />
-          <PrefixedSelect
-            label={label("settingLanguage")}
-            value={locale}
-            options={[
-              { id: "zh", name: "简体中文" },
-              { id: "en", name: "English" },
-            ]}
-            onChange={onLocale}
-          />
-          <VersionPanel
-            label={label}
-            versions={versions}
-            checkState={checkState}
-            onCheckUpdate={onCheckUpdate}
-            onShowUninstall={onShowUninstall}
-          />
-        </div>
-      ) : (
-        <>
+      <div
+        className={`pointer-events-none absolute inset-y-0 right-0 z-20 w-px ${
+          variant === "overlay" && dragging ? "bg-[var(--brass)]" : "bg-transparent"
+        }`}
+      />
       <div className="flex shrink-0 items-center px-2.5 pt-2">
         <input
           ref={filterRef}
@@ -379,7 +429,7 @@ export function SessionDrawer({
           {label("newChat")}
         </RippleButton>
       </div>
-      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto pb-2">
+      <OverlayScrollArea scrollerRef={listRef} wrapperClassName="min-h-0 flex-1" scrollerClassName="pb-2">
         {groups.length === 0 ? (
           <p className="px-2.5 py-1.5 text-[12px] text-[var(--muted)]">{label("noMatchingSessions")}</p>
         ) : (
@@ -415,16 +465,16 @@ export function SessionDrawer({
                 {group.sessions.map((session) => {
                   const active = session.id === selectedId;
                   const highlighted = session.id === highlightId;
-                  const editing = editingId === session.id;
+                  const editing = editingId === session.id && !session.feishuMain;
                   const running = runningIds.includes(session.id);
                   const pinned = Boolean(session.pinnedAt);
                   const archived = Boolean(session.archivedAt);
                   return (
                     <li key={session.id} className="group/session" data-session-id={session.id}>
                       <div
-                        className={`flex w-full items-start gap-1.5 px-1.5 py-3.5 ${
-                          highlighted ? "bg-[var(--hover-strong)]" : ""
-                        } ${active && !highlighted ? "bg-[color-mix(in_oklab,var(--brass)_16%,transparent)]" : ""}`}
+                        className="cs-session-row flex w-full items-start gap-1.5 px-1.5 py-3.5"
+                        data-active={active ? "true" : undefined}
+                        data-highlighted={highlighted ? "true" : undefined}
                         onPointerEnter={() => setHighlightId(session.id)}
                       >
                         <span className="flex h-6 w-3.5 shrink-0 items-center justify-center">
@@ -445,7 +495,7 @@ export function SessionDrawer({
                             <div className="flex h-6 min-w-0 items-center">
                               <SessionTitleInput
                                 initial={isPlaceholderTitle(session.title) ? "" : session.title}
-                                placeholder={label("untitled")}
+                                placeholder={session.feishuMain ? label("feishuMainTitle") : label("untitled")}
                                 onCancel={() => setEditingId(undefined)}
                                 onCommit={(title) => {
                                   onRename(session.id, title);
@@ -461,8 +511,11 @@ export function SessionDrawer({
                                 title={displayTitle(session, locale)}
                                 className="min-w-0 flex-1 text-left"
                               >
-                                <span className="block h-6 truncate text-[12.5px] leading-6">
-                                  {displayTitle(session, locale)}
+                                <span className="flex h-6 min-w-0 items-center gap-1.5">
+                                  {session.feishuMain ? <FeishuIcon size={12} className="shrink-0" /> : null}
+                                  <span className="min-w-0 truncate text-[12.5px] leading-6">
+                                    {displayTitle(session, locale)}
+                                  </span>
                                 </span>
                                 <SessionMeta locale={locale} running={running} session={session} />
                               </button>
@@ -471,7 +524,7 @@ export function SessionDrawer({
                                   confirmDelete?.id === session.id ? "flex" : "hidden group-hover/session:flex"
                                 }`}
                               >
-                                {archived ? (
+                                {session.feishuMain ? null : archived ? (
                                   <IconButton
                                     side="top"
                                     label={label("restoreSession")}
@@ -500,25 +553,27 @@ export function SessionDrawer({
                                     </IconButton>
                                   </>
                                 )}
-                                <span data-delete-anchor={session.id}>
-                                  <IconButton
-                                    side="top"
-                                    label={label("deleteSession")}
-                                    aria-haspopup="dialog"
-                                    aria-expanded={confirmDelete?.id === session.id}
-                                    onClick={(event) => {
-                                      event.currentTarget.blur();
-                                      setConfirmDelete((current) =>
-                                        current?.id === session.id
-                                          ? undefined
-                                          : { id: session.id, title: displayTitle(session, locale) },
-                                      );
-                                    }}
-                                    className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--muted)] disabled:opacity-40"
-                                  >
-                                    <Trash2 size={12} />
-                                  </IconButton>
-                                </span>
+                                {session.feishuMain ? null : (
+                                  <span data-delete-anchor={session.id}>
+                                    <IconButton
+                                      side="top"
+                                      label={label("deleteSession")}
+                                      aria-haspopup="dialog"
+                                      aria-expanded={confirmDelete?.id === session.id}
+                                      onClick={(event) => {
+                                        event.currentTarget.blur();
+                                        setConfirmDelete((current) =>
+                                          current?.id === session.id
+                                            ? undefined
+                                            : { id: session.id, title: displayTitle(session, locale) },
+                                        );
+                                      }}
+                                      className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--bad)] disabled:opacity-40"
+                                    >
+                                      <Trash2 size={12} />
+                                    </IconButton>
+                                  </span>
+                                )}
                               </div>
                             </div>
                           )}
@@ -534,9 +589,7 @@ export function SessionDrawer({
             );
           })
         )}
-      </div>
-        </>
-      )}
+      </OverlayScrollArea>
       <ConfirmPopover
         open={Boolean(confirmDelete)}
         title={label("deleteSessionConfirmTitle")}
@@ -564,128 +617,6 @@ export function SessionDrawer({
         }}
       />
     </aside>
-  );
-}
-
-function VersionPanel({
-  label,
-  versions,
-  checkState,
-  onCheckUpdate,
-  onShowUninstall,
-}: {
-  label: (key: MessageKey) => string;
-  versions: { extension: string; host?: string; latest?: string };
-  checkState: ReleaseCheckState;
-  onCheckUpdate: () => void;
-  onShowUninstall: () => void;
-}) {
-  const unknown = label("versionUnknown");
-  const feedback = checkState === "current" || checkState === "failed";
-  const buttonClass =
-    "rounded-md border border-[var(--line)] px-2.5 py-1.5 text-center text-[12px] text-[var(--text)] hover:bg-[var(--hover)]";
-
-  return (
-    <div className="mt-1 flex flex-col gap-1.5 rounded-lg border border-[var(--line)] px-2.5 py-2.5">
-      <span className="text-[12px] text-[var(--muted)]">{label("settingVersions")}</span>
-      <VersionRow name={label("versionExtension")} value={versions.extension || unknown} />
-      <VersionRow name={label("versionHost")} value={versions.host || unknown} />
-      <VersionRow name={label("versionLatest")} value={versions.latest || unknown} />
-      <RippleButton onClick={onCheckUpdate} className={`mt-1 ${buttonClass}`}>
-        <span className={feedback ? (checkState === "failed" ? "text-[var(--bad)]" : "text-[var(--ok)]") : ""}>
-          {label(releaseCheckLabelKey(checkState))}
-        </span>
-      </RippleButton>
-      <RippleButton onClick={onShowUninstall} className={buttonClass}>
-        {label("uninstallAction")}
-      </RippleButton>
-    </div>
-  );
-}
-
-function VersionRow({ name, value }: { name: string; value: string }) {
-  return (
-    <span className="flex items-center gap-2 text-[12px]">
-      <span className="shrink-0 text-[var(--muted)]">{name}</span>
-      <span className="min-w-0 flex-1 truncate text-right text-[var(--text)]">{value}</span>
-    </span>
-  );
-}
-
-function PrefixedSelect<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: T;
-  options: Array<{ id: T; name: string; icon?: LucideIcon }>;
-  onChange: (value: T) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const selected = options.find((option) => option.id === value);
-  const current = selected?.name ?? value;
-  const CurrentIcon = selected?.icon;
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (event: Event) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopImmediatePropagation();
-        setOpen(false);
-      }
-    };
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("keydown", onKey, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("keydown", onKey, true);
-    };
-  }, [open]);
-
-  return (
-    <div ref={rootRef} className="relative">
-      <RippleButton
-        type="button"
-        aria-label={`${label}: ${current}`}
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-        className="flex h-8 w-full min-w-0 items-center gap-2 rounded-md border border-[var(--line)] bg-[color-mix(in_oklab,var(--panel-2)_80%,transparent)] px-2.5 text-left"
-      >
-        <span className="shrink-0 text-[12px] text-[var(--muted)]">{label}</span>
-        {CurrentIcon ? <CurrentIcon size={14} className="shrink-0 text-[var(--text)]" /> : null}
-        <span className="min-w-0 flex-1 truncate text-[12.5px] text-[var(--text)]">{current}</span>
-        <ChevronDown size={14} className="shrink-0 text-[var(--muted)]" />
-      </RippleButton>
-      {open ? (
-        <div className="absolute left-0 right-0 top-full z-[80] mt-1 overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--panel)] py-1 shadow-xl">
-          {options.map((option) => {
-            const active = option.id === value;
-            const Icon = option.icon;
-            return (
-              <RippleButton
-                key={option.id}
-                onClick={() => {
-                  onChange(option.id);
-                  setOpen(false);
-                }}
-                className={`flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-[12.5px] ${
-                  active ? "bg-[var(--hover-strong)] text-[var(--text)]" : "text-[var(--muted)] hover:text-[var(--text)]"
-                }`}
-              >
-                {Icon ? <Icon size={14} className="shrink-0" /> : null}
-                {option.name}
-              </RippleButton>
-            );
-          })}
-        </div>
-      ) : null}
-    </div>
   );
 }
 

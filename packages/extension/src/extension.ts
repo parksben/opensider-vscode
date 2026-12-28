@@ -1,9 +1,16 @@
 import { copyFile, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
-import { existsSync, readFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import * as vscode from "vscode";
-import { sameActiveFile, Throttle, type ActiveFile } from "@shared";
+import {
+  sameActiveFile,
+  Throttle,
+  type ActiveFile,
+  type ConnectorJournalEvent,
+  type FeishuReplayUpdate,
+  type TurnReplayPrompt,
+} from "@shared";
 import { readActiveFile } from "./active-file";
 import { HostProcess, hostBinary, type HostMessage } from "./host";
 import { readSelection, selectionKey, workspaceCwd, type CodeAttachment } from "./selection";
@@ -31,7 +38,50 @@ type WebviewMessage =
   | { type: "peer.probe"; requestId: string; target?: "browser" }
   | { type: "terminal.show"; terminalId: string }
   | { type: "output.open"; id: string; command: string; output: string }
-  | { type: "selection.dismiss"; key: string };
+  | { type: "selection.dismiss"; key: string }
+  | {
+      type: "editor.open";
+      id: string;
+      title: string;
+      titleMode: "static" | "cron" | "quick";
+      locale: "en" | "zh";
+      value: string;
+      theme: "dark" | "light";
+    }
+  | { type: "editor.close"; id: string; mode: "save" | "discard" }
+  | { type: "detach.toggle" };
+
+type EditorPayload = {
+  id: string;
+  title: string;
+  titleBaseline: string;
+  titleMode: "static" | "cron" | "quick";
+  locale: "en" | "zh";
+  draft: string;
+  baseline: string;
+  savedAt: number;
+  updatedAt: number;
+  theme: "dark" | "light";
+};
+
+type ActiveEditor = EditorPayload & {
+  panel: vscode.WebviewPanel;
+  explicitClose: boolean;
+};
+
+type EditorWebviewMessage = {
+  type?: string;
+  id?: string;
+  draft?: string;
+  title?: string;
+  url?: string;
+};
+
+function editorWindowTitle(mode: "static" | "cron" | "quick", title: string): string {
+  const trimmed = title.trim();
+  if (!trimmed) return "OpenSider";
+  return mode === "quick" ? `#${trimmed}` : trimmed;
+}
 
 const VIEW_ID = "opensider-vscode.chat";
 
@@ -62,7 +112,7 @@ function safeUploadRel(value: string): string {
   return path.join(...parts);
 }
 
-function panelHtml(webview: vscode.Webview, extensionPath: string, version: string): string {
+function panelHtml(webview: vscode.Webview, extensionPath: string, version: string, detached = false): string {
   const dist = path.join(extensionPath, "dist", "panel");
   let html = readFileSync(path.join(dist, "index.html"), "utf8");
   const nonce = Math.random().toString(36).slice(2);
@@ -91,16 +141,122 @@ function panelHtml(webview: vscode.Webview, extensionPath: string, version: stri
   return html.replace(
     "</head>",
     `<meta http-equiv="Content-Security-Policy" content="${csp}">\n` +
-      `<script nonce="${nonce}">window.__opensiderWorkspace=${boot};window.__opensiderExtensionVersion=${extensionVersion};window.__opensiderLanguage=${language};</script>\n</head>`,
+      `<script nonce="${nonce}">window.__opensiderWorkspace=${boot};window.__opensiderExtensionVersion=${extensionVersion};window.__opensiderLanguage=${language};window.__opensiderDetached=${detached ? "true" : "false"};</script>\n</head>`,
   );
 }
 
+function editorHtml(webview: vscode.Webview, extensionPath: string, payload: EditorPayload): string {
+  const dist = path.join(extensionPath, "dist", "editor");
+  let html = readFileSync(path.join(dist, "index.html"), "utf8");
+  const nonce = Math.random().toString(36).slice(2);
+  html = html.replace(/(src|href)="([^"]+)"/g, (full, attr: string, url: string) => {
+    if (/^(https?:|data:)/.test(url)) return full;
+    const file = path.join(dist, url.replace(/^\.\//, ""));
+    return `${attr}="${webview.asWebviewUri(vscode.Uri.file(file))}"`;
+  });
+  const csp = [
+    "default-src 'none'",
+    `img-src ${webview.cspSource} data: blob: https:`,
+    `style-src ${webview.cspSource} 'unsafe-inline' https://fonts.googleapis.com`,
+    `font-src ${webview.cspSource} https://fonts.gstatic.com`,
+    `script-src 'nonce-${nonce}'`,
+  ].join("; ");
+  html = html.replace(/<script\b/g, `<script nonce="${nonce}"`);
+  const state = JSON.stringify(payload).replace(/</g, "\\u003c");
+  const language = JSON.stringify(vscode.env.language).replace(/</g, "\\u003c");
+  return html.replace(
+    "</head>",
+    `<meta http-equiv="Content-Security-Policy" content="${csp}">\n` +
+      `<script nonce="${nonce}">window.__opensiderEditor=${state};window.__opensiderLanguage=${language};</script>\n</head>`,
+  );
+}
+
+function prepareStableHost(extensionPath: string): string {
+  const bundled = hostBinary(extensionPath);
+  const override = process.env.OPENSIDER_VSCODE_HOST;
+  if (override && existsSync(override)) return override;
+  const name = process.platform === "win32" ? "opensider-vscode-host.exe" : "opensider-vscode-host";
+  const targetDir = path.join(homeDir(), "runtime", "bin");
+  const target = path.join(targetDir, name);
+  try {
+    mkdirSync(targetDir, { recursive: true });
+    let needsCopy = true;
+    try {
+      const source = statSync(bundled);
+      const current = statSync(target);
+      needsCopy = source.size !== current.size || source.mtimeMs > current.mtimeMs;
+    } catch {
+      needsCopy = true;
+    }
+    if (needsCopy) {
+      const temp = `${target}.tmp-${process.pid}`;
+      copyFileSync(bundled, temp);
+      try {
+        chmodSync(temp, 0o755);
+      } catch {
+        // Windows does not use POSIX mode bits.
+      }
+      try {
+        renameSync(temp, target);
+      } catch (error) {
+        try {
+          unlinkSync(temp);
+        } catch {
+          // ignore cleanup failure
+        }
+        throw error;
+      }
+    }
+  } catch (error) {
+    console.warn("opensider-vscode: could not prepare stable host binary", error);
+  }
+  return existsSync(target) ? target : bundled;
+}
+
+type TurnReplayBuffer = {
+  sessionId: string;
+  localSessionId?: string;
+  prompt?: TurnReplayPrompt;
+  modelId?: string;
+  updates: Array<{ type: "update"; update: Record<string, unknown>; sessionId?: string }>;
+  messages: HostMessage[];
+  bytes: number;
+  running: boolean;
+  startedAt: number;
+  durationMs?: number;
+  cleanupTimer?: ReturnType<typeof setTimeout>;
+};
+
+type FeishuReplayBuffer = {
+  sessionId: string;
+  running: boolean;
+  startedAt: number;
+  durationMs?: number;
+  updates: FeishuReplayUpdate[];
+  messages: ConnectorJournalEvent[];
+  bytes: number;
+  cleanupTimer?: ReturnType<typeof setTimeout>;
+};
+
+const REPLAY_MAX_BYTES = 4 * 1024 * 1024;
+const REPLAY_GRACE_MS = 10_000;
+
 class ChatViewProvider implements vscode.WebviewViewProvider {
   private view: vscode.WebviewView | undefined;
+  private panel: vscode.WebviewPanel | undefined;
+  private viewReady = false;
+  private panelReady = false;
+  private hydrated = false;
+  private disposing = false;
   private host = new HostProcess({
-    onMessage: (message) => this.post({ type: "host", message }),
-    onExit: (error) => this.post({ type: "host", message: { type: "status", state: "error", error } }),
+    onMessage: (message) => this.onHostMessage(message),
+    onExit: (error) => {
+      this.clearReplays();
+      this.post({ type: "host", message: { type: "status", state: "error", error } });
+    },
   });
+  private turnReplays = new Map<string, TurnReplayBuffer>();
+  private feishuReplays = new Map<string, FeishuReplayBuffer>();
   private dismissedKey = "";
   /**
    * Last active-file report actually sent. Cursor movement fires constantly, and most
@@ -115,19 +271,220 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
   private readonly activeFilePush = new Throttle(250, () => this.pushActiveFile());
   private pendingPin: CodeAttachment | undefined;
   private started = false;
-  private webReady = false;
   private readonly outputs = new OutputDocuments();
   private readonly diffs = new DiffDocuments();
   private readonly terminals = new TerminalRegistry((state) =>
     this.post({ type: "terminal.state", state }),
   );
   private queue: unknown[] = [];
+  private activeEditor: ActiveEditor | undefined;
 
-  constructor(private readonly context: vscode.ExtensionContext) {}
+  constructor(
+    private readonly context: vscode.ExtensionContext,
+    private readonly hostPath: string,
+  ) {}
+
+  private hasReadyWebview(): boolean {
+    return (Boolean(this.view) && this.viewReady) || (Boolean(this.panel) && this.panelReady);
+  }
+
+  private scheduleTurnCleanup(buffer: TurnReplayBuffer): void {
+    if (buffer.cleanupTimer) clearTimeout(buffer.cleanupTimer);
+    buffer.cleanupTimer = setTimeout(() => {
+      buffer.cleanupTimer = undefined;
+      this.turnReplays.delete(buffer.sessionId);
+    }, REPLAY_GRACE_MS);
+  }
+
+  private scheduleFeishuCleanup(buffer: FeishuReplayBuffer): void {
+    if (buffer.cleanupTimer) clearTimeout(buffer.cleanupTimer);
+    buffer.cleanupTimer = setTimeout(() => {
+      buffer.cleanupTimer = undefined;
+      this.feishuReplays.delete(buffer.sessionId);
+    }, REPLAY_GRACE_MS);
+  }
+
+  private clearReplays(): void {
+    for (const buffer of this.turnReplays.values()) {
+      if (buffer.cleanupTimer) clearTimeout(buffer.cleanupTimer);
+    }
+    for (const buffer of this.feishuReplays.values()) {
+      if (buffer.cleanupTimer) clearTimeout(buffer.cleanupTimer);
+    }
+    this.turnReplays.clear();
+    this.feishuReplays.clear();
+  }
+
+  private recordOutboundPrompt(message: HostMessage): void {
+    const sessionId = typeof message.sessionId === "string" ? message.sessionId : "";
+    if (!sessionId || message.steer === true) return;
+    const previous = this.turnReplays.get(sessionId);
+    if (previous?.cleanupTimer) clearTimeout(previous.cleanupTimer);
+    const prompt: TurnReplayPrompt | undefined =
+      typeof message.messageId === "string" || message.userText !== undefined
+        ? {
+            messageId: typeof message.messageId === "string" ? message.messageId : undefined,
+            text: typeof message.userText === "string" ? message.userText : undefined,
+            attachments: Array.isArray(message.userAttachments)
+              ? (message.userAttachments as TurnReplayPrompt["attachments"])
+              : undefined,
+          }
+        : undefined;
+    this.turnReplays.set(sessionId, {
+      sessionId,
+      localSessionId: typeof message.localSessionId === "string" ? message.localSessionId : undefined,
+      prompt,
+      modelId: typeof message.modelId === "string" ? message.modelId : undefined,
+      updates: [],
+      messages: [],
+      bytes: 0,
+      running: true,
+      startedAt: Date.now(),
+    });
+  }
+
+  private onHostMessage(message: HostMessage): void {
+    this.recordHostMessage(message);
+    this.post({ type: "host", message });
+  }
+
+  private recordHostMessage(message: HostMessage): void {
+    const sessionId = typeof message.sessionId === "string" ? message.sessionId : "";
+    if (message.type === "update" && sessionId) {
+      const buffer = this.turnReplays.get(sessionId);
+      if (!buffer || buffer.bytes >= REPLAY_MAX_BYTES) return;
+      const update = (message.update && typeof message.update === "object"
+        ? message.update
+        : {}) as Record<string, unknown>;
+      buffer.updates.push({ type: "update", update, sessionId });
+      buffer.bytes += JSON.stringify(update).length;
+      return;
+    }
+    if (message.type === "turn.end" && sessionId) {
+      const buffer = this.turnReplays.get(sessionId);
+      if (buffer?.running && message.interrupted !== true) {
+        buffer.running = false;
+        buffer.durationMs = Math.max(0, Date.now() - buffer.startedAt);
+        if (this.hasReadyWebview()) this.scheduleTurnCleanup(buffer);
+      }
+      return;
+    }
+    if (message.type === "connectors.daemonEvent") {
+      this.recordFeishuEvent(message.event, message.payload);
+    }
+  }
+
+  private recordFeishuEvent(event: unknown, payload: unknown): void {
+    if (typeof event !== "string") return;
+    const data = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+    const sessionId = typeof data.sessionId === "string" ? data.sessionId : "";
+    if (!sessionId) return;
+    if (event === "feishu.busy") {
+      if (data.busy === true) {
+        const previous = this.feishuReplays.get(sessionId);
+        if (previous?.cleanupTimer) clearTimeout(previous.cleanupTimer);
+        this.feishuReplays.set(sessionId, {
+          sessionId,
+          running: true,
+          startedAt: Date.now(),
+          updates: [],
+          messages: [],
+          bytes: 0,
+        });
+        return;
+      }
+      const buffer = this.feishuReplays.get(sessionId);
+      if (buffer?.running) {
+        buffer.running = false;
+        buffer.durationMs = Math.max(0, Date.now() - buffer.startedAt);
+        if (this.hasReadyWebview()) this.scheduleFeishuCleanup(buffer);
+      }
+      return;
+    }
+    const buffer = this.feishuReplays.get(sessionId);
+    if (!buffer || buffer.bytes >= REPLAY_MAX_BYTES) return;
+    if (event === "feishu.update") {
+      const update = data.update;
+      if (!update || typeof update !== "object") return;
+      const item: FeishuReplayUpdate = {
+        assistantId: typeof data.assistantMessageId === "string" ? data.assistantMessageId : undefined,
+        modelId: typeof data.modelId === "string" ? data.modelId : undefined,
+        update: update as Record<string, unknown>,
+      };
+      buffer.updates.push(item);
+      buffer.bytes += JSON.stringify(update).length;
+      return;
+    }
+    if (event === "feishu.message") {
+      const raw = data.message && typeof data.message === "object" ? (data.message as Record<string, unknown>) : undefined;
+      if (!raw) return;
+      const journal: ConnectorJournalEvent = {
+        type: "message",
+        id: typeof raw.id === "string" ? raw.id : undefined,
+        role: raw.role === "assistant" ? "assistant" : "user",
+        text: typeof raw.text === "string" ? raw.text : undefined,
+        attachments: Array.isArray(raw.attachments)
+          ? (raw.attachments as ConnectorJournalEvent["attachments"])
+          : undefined,
+        sender: typeof raw.sender === "string" ? raw.sender : undefined,
+        source: typeof raw.source === "string" ? raw.source : undefined,
+        createdAt: typeof raw.createdAt === "string" ? raw.createdAt : undefined,
+      };
+      buffer.messages.push(journal);
+      buffer.bytes += JSON.stringify(journal).length;
+    }
+  }
+
+  private sendToSource(source: "view" | "panel", message: unknown): void {
+    const webview = source === "panel" ? this.panel?.webview : this.view?.webview;
+    if (!webview) return;
+    void webview.postMessage(message).then(undefined, (error: unknown) => {
+      console.warn("opensider: webview postMessage failed", error);
+    });
+  }
+
+  private replayActive(source: "view" | "panel"): void {
+    for (const [sessionId, buffer] of this.turnReplays) {
+      this.sendToSource(source, {
+        type: "host",
+        message: {
+          type: "turn.replay",
+          sessionId,
+          updates: buffer.updates,
+          ...(buffer.messages.length > 0 ? { messages: buffer.messages } : {}),
+          snapshot: {
+            localSessionId: buffer.localSessionId,
+            running: buffer.running,
+            startedAt: buffer.startedAt,
+            durationMs: buffer.durationMs,
+            modelId: buffer.modelId,
+            prompt: buffer.prompt,
+          },
+        },
+      });
+      if (!buffer.running) this.scheduleTurnCleanup(buffer);
+    }
+    for (const [sessionId, buffer] of this.feishuReplays) {
+      this.sendToSource(source, {
+        type: "host",
+        message: {
+          type: "connectors.feishuReplay",
+          sessionId,
+          running: buffer.running,
+          startedAt: buffer.startedAt,
+          durationMs: buffer.durationMs,
+          updates: buffer.updates,
+          ...(buffer.messages.length > 0 ? { messages: buffer.messages } : {}),
+        },
+      });
+      if (!buffer.running) this.scheduleFeishuCleanup(buffer);
+    }
+    this.sendToSource(source, { type: "host", message: { type: "replay.done" } });
+  }
 
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view;
-    this.webReady = false;
+    this.viewReady = false;
     view.webview.options = {
       enableScripts: true,
       localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, "dist")],
@@ -136,15 +493,23 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
       view.webview,
       this.context.extensionPath,
       String(this.context.extension.packageJSON.version ?? ""),
+      Boolean(this.panel),
     );
-    view.webview.onDidReceiveMessage((message: WebviewMessage) => this.onWebview(message));
+    view.webview.onDidReceiveMessage((message: WebviewMessage) => this.onWebview(message, "view"));
     view.onDidDispose(() => {
-      if (this.view === view) this.view = undefined;
+      if (this.view === view) {
+        this.view = undefined;
+        this.viewReady = false;
+      }
     });
     this.ensureHost();
   }
 
   focus(): void {
+    if (this.panel) {
+      this.panel.reveal(vscode.ViewColumn.Active);
+      return;
+    }
     // 视图挂在辅助侧栏（右侧）。它默认是收起的，所以先展开再聚焦，
     // 否则命令打在一个隐藏容器上，用户点了看不到任何反应。
     void vscode.commands.executeCommand("workbench.action.focusAuxiliaryBar").then(
@@ -158,13 +523,53 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
     if (!attachment) return;
     attachment.pinned = true;
     attachment.id = `${selectionKey(attachment)}:${Date.now()}`;
-    if (!this.view) {
+    if (!this.view && !this.panel) {
       this.pendingPin = attachment;
       this.focus();
       return;
     }
     this.post({ type: "pin", attachment });
     this.focus();
+  }
+
+  private toggleDetached(): void {
+    if (this.panel) {
+      this.panel.dispose();
+      return;
+    }
+    const panel = vscode.window.createWebviewPanel(
+      "opensider.chatDetached",
+      "OpenSider",
+      vscode.ViewColumn.Active,
+      {
+        enableScripts: true,
+        retainContextWhenHidden: true,
+        localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, "dist")],
+      },
+    );
+    this.panel = panel;
+    this.panelReady = false;
+    panel.webview.html = panelHtml(
+      panel.webview,
+      this.context.extensionPath,
+      String(this.context.extension.packageJSON.version ?? ""),
+      true,
+    );
+    panel.webview.onDidReceiveMessage((message: WebviewMessage) => this.onWebview(message, "panel"));
+    panel.onDidDispose(() => this.onDetachedPanelDisposed(panel));
+    this.postDetachState();
+  }
+
+  private postDetachState(): void {
+    this.post({ type: "detach.state", detached: Boolean(this.panel) });
+  }
+
+  private onDetachedPanelDisposed(panel: vscode.WebviewPanel): void {
+    if (this.panel !== panel) return;
+    this.panel = undefined;
+    this.panelReady = false;
+    this.postDetachState();
+    if (!this.disposing) this.focus();
   }
 
   private ensureHost(): void {
@@ -175,28 +580,47 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
       return;
     }
     this.started = true;
-    this.host.start(hostBinary(this.context.extensionPath));
+    this.host.start(this.hostPath);
     this.pushWorkspace();
     this.pushWindow();
     this.host.send({ type: "hello" });
     this.host.send({ type: "agents.detect" });
   }
 
-  private onWebview(message: WebviewMessage): void {
+  private onWebview(message: WebviewMessage, source: "view" | "panel"): void {
+    if (message.type === "detach.toggle") {
+      this.toggleDetached();
+      return;
+    }
     if (message.type === "ready") {
-      this.webReady = true;
+      if (source === "view") this.viewReady = true;
+      else this.panelReady = true;
+      const firstReady = !this.hydrated;
+      this.hydrated = true;
       const queued = this.queue;
       this.queue = [];
       for (const item of queued) this.postToWebview(item);
+      this.postDetachState();
       this.pushWorkspace();
       this.pushWindow();
       this.pushSelection();
       this.pushTabs();
+      this.lastActiveFile = null;
       this.pushActiveFile();
       if (this.pendingPin) {
         this.post({ type: "pin", attachment: this.pendingPin });
         this.pendingPin = undefined;
       }
+      if (!firstReady) this.host.send({ type: "hello" });
+      this.replayActive(source);
+      return;
+    }
+    if (message.type === "editor.open") {
+      this.openEditor(message);
+      return;
+    }
+    if (message.type === "editor.close") {
+      this.closeEditor(message.id);
       return;
     }
     if (message.type === "host") {
@@ -206,6 +630,7 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
       // prompt names the window that is actually hosting this chat.
       if (message.message.type === "prompt") {
         message.message = { ...message.message, currentWindow: readEditorWindow(this.context.logUri) };
+        this.recordOutboundPrompt(message.message);
       }
       this.host.send(message.message);
       return;
@@ -265,6 +690,126 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
         },
       );
     }
+  }
+
+  private openEditor(message: Extract<WebviewMessage, { type: "editor.open" }>): void {
+    if (this.activeEditor) {
+      const previous = this.activeEditor;
+      this.activeEditor = undefined;
+      previous.explicitClose = true;
+      previous.panel.dispose();
+    }
+    const now = Date.now();
+    const payload: EditorPayload = {
+      id: message.id,
+      title: message.title,
+      titleBaseline: message.title,
+      titleMode: message.titleMode,
+      locale: message.locale,
+      draft: message.value,
+      baseline: message.value,
+      savedAt: 0,
+      updatedAt: now,
+      theme: message.theme,
+    };
+    const panel = vscode.window.createWebviewPanel(
+      "opensider.markdownEditor",
+      editorWindowTitle(message.titleMode, message.title),
+      vscode.ViewColumn.Beside,
+      {
+        enableScripts: true,
+        localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, "dist")],
+      },
+    );
+    panel.webview.html = editorHtml(panel.webview, this.context.extensionPath, payload);
+    this.activeEditor = { ...payload, panel, explicitClose: false };
+    panel.webview.onDidReceiveMessage((editorMessage: EditorWebviewMessage) =>
+      this.onEditorWebview(editorMessage, panel),
+    );
+    panel.onDidDispose(() => this.onEditorDisposed(panel));
+  }
+
+  private editorPayload(active: ActiveEditor): EditorPayload {
+    return {
+      id: active.id,
+      title: active.title,
+      titleBaseline: active.titleBaseline,
+      titleMode: active.titleMode,
+      locale: active.locale,
+      draft: active.draft,
+      baseline: active.baseline,
+      savedAt: active.savedAt,
+      updatedAt: active.updatedAt,
+      theme: active.theme,
+    };
+  }
+
+  private onEditorWebview(message: EditorWebviewMessage, panel: vscode.WebviewPanel): void {
+    const active = this.activeEditor;
+    if (!active || active.panel !== panel) return;
+    if (!message) return;
+    if (message.type === "openExternal" && typeof message.url === "string") {
+      const target = resolveWorkspaceFile(message.url);
+      if (target) void openWorkspaceFile(target);
+      else void vscode.env.openExternal(vscode.Uri.parse(message.url));
+      return;
+    }
+    if (message.id !== active.id) return;
+    if (message.type === "editor.update") {
+      let changed = false;
+      if (typeof message.draft === "string") {
+        active.draft = message.draft;
+        changed = true;
+      }
+      if (typeof message.title === "string") {
+        active.title = message.title;
+        panel.title = editorWindowTitle(active.titleMode, active.title);
+        changed = true;
+      }
+      if (!changed) return;
+      active.updatedAt = Date.now();
+      this.post({ type: "editor.state", ...this.editorPayload(active) });
+      return;
+    }
+    if (message.type === "editor.save" && typeof message.draft === "string") {
+      const now = Date.now();
+      active.draft = message.draft;
+      active.baseline = message.draft;
+      if (typeof message.title === "string") {
+        active.title = message.title;
+        active.titleBaseline = message.title;
+        panel.title = editorWindowTitle(active.titleMode, active.title);
+      }
+      active.savedAt = now;
+      active.updatedAt = now;
+      void panel.webview
+        .postMessage({
+          type: "editor.saved",
+          id: active.id,
+          baseline: active.baseline,
+          title: active.title,
+          titleBaseline: active.titleBaseline,
+          savedAt: active.savedAt,
+        })
+        .then(undefined, () => undefined);
+      this.post({ type: "editor.state", ...this.editorPayload(active) });
+    }
+  }
+
+  private onEditorDisposed(panel: vscode.WebviewPanel): void {
+    const active = this.activeEditor;
+    if (!active || active.panel !== panel) return;
+    this.activeEditor = undefined;
+    if (active.explicitClose) return;
+    this.post({ type: "editor.disposed", ...this.editorPayload(active) });
+  }
+
+  private closeEditor(id: string): void {
+    const active = this.activeEditor;
+    if (!active || active.id !== id) return;
+    active.explicitClose = true;
+    this.activeEditor = undefined;
+    active.panel.dispose();
   }
 
   /**
@@ -476,17 +1021,17 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   noteActiveFile(): void {
-    if (!this.view) return;
+    if (!this.view && !this.panel) return;
     this.activeFilePush.schedule();
   }
 
   noteSelection(): void {
-    if (!this.view) return;
+    if (!this.view && !this.panel) return;
     this.pushSelection();
   }
 
   noteWorkspace(): void {
-    if (!this.view) return;
+    if (!this.view && !this.panel) return;
     this.pushWorkspace();
   }
 
@@ -495,12 +1040,14 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   noteTabs(): void {
-    if (!this.view) return;
+    if (!this.view && !this.panel) return;
     this.pushTabs();
   }
 
   private post(message: unknown): void {
-    if (!this.webReady || !this.view) {
+    const hasReadyWebview =
+      (Boolean(this.view) && this.viewReady) || (Boolean(this.panel) && this.panelReady);
+    if (!hasReadyWebview) {
       this.queue.push(message);
       return;
     }
@@ -509,15 +1056,42 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
 
   /** A disposed/reloading webview rejects the send; that must not become an unhandled rejection. */
   private postToWebview(message: unknown): void {
-    const view = this.view;
-    if (!view) return;
-    void view.webview.postMessage(message).then(undefined, (error: unknown) => {
-      console.warn("opensider: webview postMessage failed", error);
-    });
+    const targets: vscode.Webview[] = [];
+    const hostMessage =
+      message && typeof message === "object"
+        ? (message as { type?: string; message?: { type?: string } })
+        : undefined;
+    if (hostMessage?.type === "host" && hostMessage.message?.type === "sessions.command") {
+      // Session commands must run exactly once even when both view and detached panel exist.
+      if (this.panel && this.panelReady) targets.push(this.panel.webview);
+      else if (this.view && this.viewReady) targets.push(this.view.webview);
+    } else {
+      if (this.view && this.viewReady) targets.push(this.view.webview);
+      if (this.panel && this.panelReady) targets.push(this.panel.webview);
+    }
+    for (const webview of targets) {
+      void webview.postMessage(message).then(undefined, (error: unknown) => {
+        console.warn("opensider: webview postMessage failed", error);
+      });
+    }
   }
 
   dispose(): void {
+    this.disposing = true;
+    if (this.panel) {
+      const panel = this.panel;
+      this.panel = undefined;
+      this.panelReady = false;
+      panel.dispose();
+    }
+    if (this.activeEditor) {
+      const active = this.activeEditor;
+      this.activeEditor = undefined;
+      active.explicitClose = true;
+      active.panel.dispose();
+    }
     this.activeFilePush.dispose();
+    this.clearReplays();
     this.host.stop();
     this.terminals.dispose();
     this.outputs.dispose();
@@ -552,7 +1126,8 @@ async function installSkill(context: vscode.ExtensionContext): Promise<void> {
 
 export function activate(context: vscode.ExtensionContext): void {
   ensureExplorerDragHitTesting();
-  const provider = new ChatViewProvider(context);
+  const hostPath = prepareStableHost(context.extensionPath);
+  const provider = new ChatViewProvider(context, hostPath);
   void installSkill(context);
   context.subscriptions.push(
     vscode.workspace.registerTextDocumentContentProvider(OUTPUT_SCHEME, provider.outputProvider()),

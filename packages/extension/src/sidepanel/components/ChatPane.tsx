@@ -1,7 +1,6 @@
-import type { ActiveFile, AgentInfo, AgentModeOption, AgentModel, AgentOption, AgentProgress, AttachmentItem, ChangedFile, ContextUsage as ContextUsageValue, FsPickMode, SkillItem, TerminalState } from "@shared";
+import type { ActiveFile, AgentInfo, AgentModeOption, AgentModel, AgentOption, AgentProgress, AttachmentItem, AutomationQuickCommand, ChangedFile, ContextUsage as ContextUsageValue, FsPickMode, SkillItem, TerminalState } from "@shared";
 import { openChangeDiff, postExtension, PIN_EVENT, SELECTION_EVENT } from "../bridge";
-import { ArrowDown, AtSign, Check, ChevronDown, ChevronRight, Copy, Cpu, Clock3, File, FileDown, Folder, FolderPen, GitFork, Globe, Lightbulb, LoaderCircle, Paperclip, Plus, RefreshCw, Send, Shield, Slash, Square, Trash2, TriangleAlert, Unlock, X, Zap } from "lucide-react";
-import logoUrl from "../../../assets/icon.svg?url";
+import { ArrowDown, AtSign, BrainCircuit, Check, ChevronDown, ChevronRight, Copy, Clock3, File, FileDown, Folder, FolderPen, GitFork, Globe, Hash, Lightbulb, LoaderCircle, Paperclip, Plus, RefreshCw, RotateCcw, Send, Shield, Slash, Square, Trash2, TriangleAlert, Unlock, X, Zap } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
 import type { ChatMessage, ChatPart, TodoItem } from "../chat-types";
 import { useComposerHistory } from "../composer-history";
@@ -42,6 +41,7 @@ import {
   type DroppedFile,
 } from "../file-drop";
 import { stripEnvPrompt, textOf, type AgentMode } from "../persist";
+import { readComposerDraft, writeComposerDraft } from "../composer-draft";
 import { useRipple } from "../useRipple";
 import type { QueuedMessage } from "../queued-message";
 import { AttachMenu } from "./AttachMenu";
@@ -49,11 +49,16 @@ import { AgentModeSelect } from "./AgentModeSelect";
 import { AgentSelect } from "./AgentSelect";
 import { SendModeSelect } from "./SendModeSelect";
 import { AtMenu } from "./AtMenu";
+import { automationText } from "../automation-copy";
 import { ComposerActionsMenu, type ComposerAction } from "./ComposerActionsMenu";
+import { QuickMenu } from "./QuickMenu";
 import { SlashMenu } from "./SlashMenu";
 import { ComposerEditor, type ComposerHandle } from "./ComposerEditor";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { ContinueDialog } from "./ContinueDialog";
 import { IconButton } from "./IconButton";
+import { FeishuIcon } from "./brand-icons";
+import { FeishuChatButton } from "./FeishuChatButton";
 import { kindIcon, UserRichText } from "./MentionChip";
 import { Markdown } from "./Markdown";
 import { ContextMenu } from "./ContextMenu";
@@ -62,6 +67,9 @@ import { ActiveFileChip, pathLeaf } from "./ActiveFileChip";
 import { QueuedMessageList } from "./QueuedMessageList";
 import { RippleButton } from "./RippleButton";
 import { TextFold } from "./TextFold";
+import { OverlayScrollbar } from "./OverlayScrollbar";
+import { hasThreadNav } from "../thread-nav";
+import { ThreadNav } from "./ThreadNav";
 import { FilesChanged } from "./FilesChanged";
 import { TodoList } from "./TodoList";
 import { ToolCard } from "./ToolCard";
@@ -98,6 +106,9 @@ export function ChatPane({
   onCancel,
   onFork,
   onRegenerate,
+  onRestoreCheckpoint,
+  canPushFeishu,
+  onPushFeishu,
   onPickAttachments,
   onPasteImages,
   onUploadFiles,
@@ -114,6 +125,7 @@ export function ChatPane({
   flatActions,
   skills,
   onRefreshSkills,
+  quickCommands,
   agentOptions,
   onAgentOption,
   workspacePath,
@@ -123,6 +135,7 @@ export function ChatPane({
   changedFiles,
   contextUsage,
   terminals,
+  feishuChat,
   notice,
   onDismissNotice,
   queue,
@@ -164,6 +177,7 @@ export function ChatPane({
   onCancelConnect?: () => void;
   /** 实时终端状态，按 terminalId 索引。 */
   terminals?: Record<string, TerminalState>;
+  feishuChat?: { label: string; active?: boolean; busy?: boolean; onChat: () => void };
   /** Something the user just tried did not work (a drop, a paste, a stale bridge). */
   notice?: string;
   onDismissNotice?: () => void;
@@ -187,6 +201,9 @@ export function ChatPane({
   onCancel: () => void;
   onFork: (messageId: string) => void;
   onRegenerate: (messageId: string) => void;
+  onRestoreCheckpoint: (messageId: string) => boolean;
+  canPushFeishu?: boolean;
+  onPushFeishu?: (messageId: string, markdown: string) => Promise<boolean>;
   onPickAttachments: (mode?: FsPickMode) => Promise<AttachmentItem[]>;
   onPasteImages: (files: File[]) => Promise<AttachmentItem[]>;
   onUploadFiles: (plan: DropPlan) => Promise<AttachmentItem[]>;
@@ -200,7 +217,7 @@ export function ChatPane({
   agentModes?: AgentModeOption[];
   agentModeId?: string;
   onAgentModeId?: (modeId: string) => void;
-  /** ≤448px：两个下拉收成纯图标（隐藏文案，tooltip 里给全）。 */
+  /** ≤448px：底部操作栏按钮收成纯图标（隐藏文案，tooltip 里给全）。 */
   iconOnly?: boolean;
   /** ≥600px：四个功能钮（附件 / 拾取 / @ / 斜杠）平铺；否则收成一个加号钮。 */
   flatActions?: boolean;
@@ -208,6 +225,7 @@ export function ChatPane({
   skills?: SkillItem[];
   /** 打开探测菜单前要一份最新列表（Host 侧有缓存，不会每次都真扫）。 */
   onRefreshSkills?: () => void;
+  quickCommands?: AutomationQuickCommand[];
   /** ≤396px：模型下拉的最大宽度收到常值的 1/3（推理档位钮不设上限，见 AgentOptionSelect）。 */
   narrowModel?: boolean;
   /** 引擎广告的其它会话配置项（推理档位、模型开关…），没广告就是这家不支持。 */
@@ -222,8 +240,8 @@ export function ChatPane({
   // `model_config` 放进模型菜单里——工具栏这一行已经挤不下更多钮了。
   const thoughtLevel = (agentOptions ?? []).find((option) => option.category === "thought_level");
   const modelConfigOptions = (agentOptions ?? []).filter((option) => option.category === "model_config");
-  const [draft, setDraft] = useState("");
-  const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
+  const [draft, setDraft] = useState(() => readComposerDraft()?.text ?? "");
+  const [attachments, setAttachments] = useState<AttachmentItem[]>(() => readComposerDraft()?.attachments ?? []);
 
   useEffect(() => {
     const toItem = (raw: {
@@ -298,10 +316,12 @@ export function ChatPane({
   const atButtonRef = useRef<HTMLSpanElement>(null);
   const [slashOpen, setSlashOpen] = useState(false);
   const [slashQuery, setSlashQuery] = useState("");
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickQuery, setQuickQuery] = useState("");
+  const quickButtonRef = useRef<HTMLSpanElement>(null);
   const [sendMode, setSendMode] = useState<"steer" | "queue">("steer");
   const slashButtonRef = useRef<HTMLSpanElement>(null);
   /** 工具栏的 `/` 钮打开菜单时不往输入框塞 `/`（塞了会把光标拽到最前），查询为 null 也不能关掉菜单。 */
-  const slashForcedRef = useRef(false);
   const [plusOpen, setPlusOpen] = useState(false);
   const plusButtonRef = useRef<HTMLSpanElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -320,6 +340,7 @@ export function ChatPane({
   const [preview, setPreview] = useState<{ name: string; path: string }>();
   /** 右键已上屏的用户消息：在光标处给一个「复制完整内容」的小菜单。 */
   const [messageMenu, setMessageMenu] = useState<{ x: number; y: number; message: ChatMessage } | null>(null);
+  const [checkpointTarget, setCheckpointTarget] = useState<ChatMessage | null>(null);
   const [awayFromBottom, setAwayFromBottom] = useState(false);
   /** 连接未就绪时按下的那次发送：草稿按住，等 hostReady 再补跑一次 submit。 */
   const heldSubmitRef = useRef(false);
@@ -333,6 +354,10 @@ export function ChatPane({
   onEditingQueuedRef.current = onEditingQueued;
   const label = (key: Parameters<typeof t>[1]) => t(locale, key);
   const canSend = Boolean(composerHasContent(draft) || attachments.length);
+
+  useEffect(() => {
+    writeComposerDraft(draft, attachments);
+  }, [draft, attachments]);
   const locking = pickingFiles || savingPaste;
   const busy = locking;
 
@@ -415,23 +440,52 @@ export function ChatPane({
 
   const closeSlashMenu = () => {
     closeAtMenuLock();
-    slashForcedRef.current = false;
     setSlashOpen(false);
     setSlashQuery("");
   };
 
   const handleSlashQueryChange = (query: string | null) => {
     if (query === null) {
-      // 工具栏打开的菜单没有真的插入 `/`：查询取不到不是关闭的理由。
-      if (slashForcedRef.current) {
-        setSlashQuery("");
-        return;
-      }
       closeSlashMenu();
       return;
     }
-    slashForcedRef.current = false;
     setSlashQuery(query);
+  };
+
+  const openQuickMenu = () => {
+    openAtMenuLock();
+    setQuickOpen(true);
+  };
+
+  const closeQuickMenu = () => {
+    closeAtMenuLock();
+    setQuickOpen(false);
+    setQuickQuery("");
+  };
+
+  const handleQuickQueryChange = (query: string | null) => {
+    if (query === null) {
+      closeQuickMenu();
+      return;
+    }
+    setQuickQuery(query);
+  };
+
+  const startQuickMenu = () => {
+    if (quickOpen) {
+      closeQuickMenu();
+      return;
+    }
+    if (atOpen) closeAtMenu();
+    if (slashOpen) closeSlashMenu();
+    composerRef.current?.insertHash();
+    openQuickMenu();
+  };
+
+  const onQuickTyped = () => {
+    if (atOpen) closeAtMenu();
+    if (slashOpen) closeSlashMenu();
+    openQuickMenu();
   };
 
   /**
@@ -443,6 +497,7 @@ export function ChatPane({
       return;
     }
     if (slashOpen) closeSlashMenu();
+    if (quickOpen) closeQuickMenu();
     composerRef.current?.insertAtStart("@");
     openAtMenu();
   };
@@ -453,21 +508,22 @@ export function ChatPane({
       return;
     }
     if (atOpen) closeAtMenu();
+    if (quickOpen) closeQuickMenu();
     onRefreshSkills?.();
-    // 不往输入框里塞 `/`：skill 芯片该按当前光标落下，塞 `/` 只会把光标拽到最前。
-    slashForcedRef.current = true;
+    composerRef.current?.insertSlash();
     openSlashMenu();
   };
 
   /** 直接在输入框里敲 `@` / `/` 的路径：只负责打开，不做「再敲一下关掉」。 */
   const onAtTyped = () => {
     if (slashOpen) closeSlashMenu();
+    if (quickOpen) closeQuickMenu();
     openAtMenu();
   };
 
   const onSlashTyped = () => {
-    slashForcedRef.current = false;
     if (atOpen) closeAtMenu();
+    if (quickOpen) closeQuickMenu();
     onRefreshSkills?.();
     openSlashMenu();
   };
@@ -561,6 +617,18 @@ export function ChatPane({
   };
   startEditRef.current = startEdit;
 
+  const confirmRestoreCheckpoint = () => {
+    const message = checkpointTarget;
+    if (!message) return;
+    setCheckpointTarget(null);
+    if (!onRestoreCheckpoint(message.id)) return;
+    setEditingId(undefined);
+    setEditingQueueId(undefined);
+    setStash(null);
+    if (editingQueueId) onEditingQueued();
+    setMessageMenu(null);
+  };
+
   const openPreview = useCallback((item: AttachmentItem) => {
     if (item.kind !== "image") return;
     setPreview({ name: item.name, path: item.path });
@@ -604,6 +672,7 @@ export function ChatPane({
     const wasQueueEdit = editingQueueRef.current;
     setEditingId(undefined);
     setEditingQueueId(undefined);
+    setCheckpointTarget(null);
     setStash(null);
     closeAtMenu();
     if (wasQueueEdit) onEditingQueuedRef.current();
@@ -615,6 +684,7 @@ export function ChatPane({
     setAttachOpen(false);
     setPlusOpen(false);
     closeSlashMenu();
+    closeQuickMenu();
     requestAnimationFrame(() => stickToBottom());
   }, [sessionId]);
 
@@ -671,12 +741,14 @@ export function ChatPane({
         { id: "attach", label: label("attach"), icon: Paperclip },
         { id: "mention", label: label("mention"), icon: AtSign },
         { id: "slash", label: label("slash"), icon: Slash },
+        { id: "quick", label: automationText(locale).quickCommands, icon: Hash },
       ]
     : [
         { id: "files", label: label("pickFiles"), icon: File },
         { id: "folders", label: label("pickFolders"), icon: Folder },
         { id: "mention", label: label("mention"), icon: AtSign },
         { id: "slash", label: label("slash"), icon: Slash },
+        { id: "quick", label: automationText(locale).quickCommands, icon: Hash },
       ];
 
   const runAction = (id: string) => {
@@ -694,6 +766,7 @@ export function ChatPane({
       return;
     }
     if (id === "slash") startSlashMenu();
+    if (id === "quick") startQuickMenu();
   };
 
   const addPastedImages = async (files: File[]) => {
@@ -841,56 +914,65 @@ export function ChatPane({
           </div>
         </div>
       ) : null}
-      {messages.length === 0 ? (
-        <div className="flex min-h-0 w-full flex-1 select-none flex-col items-center justify-center">
-          <img src={logoUrl} alt="" width={120} height={120} aria-hidden="true" draggable={false} className="opacity-30 saturate-[.2]" />
-          <p className="mt-4 w-full px-[min(200px,max(1rem,calc(50%-12rem)))] text-center text-[12px] leading-relaxed text-[var(--muted)] opacity-55">
-            {label("emptyHint")}
-          </p>
-        </div>
-      ) : (
-        <div
-          ref={listRef}
-          className="cs-thread flex min-h-0 flex-1 flex-col-reverse overflow-y-auto px-3"
-        >
-          <div aria-hidden className="min-h-0 flex-1" />
-          <div data-thread-body="" className="shrink-0 py-3">
-            <MessageThread
-              locale={locale}
-              sessionId={sessionId}
-              messages={messages}
-              isRunning={isRunning}
-              editingId={editingId}
-              models={models}
-              onStartEdit={onStartEdit}
-              onMessageMenu={openMessageMenu}
-              onPreview={openPreview}
-              onFork={onFork}
-              onRegenerate={onRegenerate}
-              onDeletePending={onDeletePending}
-              onContinue={(messageId) => {
-                const cut = handoffCutoff(messages, messageId);
-                if (!cut) return;
-                const prompt = buildHandoffPrompt({
-                  locale,
-                  target: "browser",
-                  statePath: statePath ?? "",
-                  sessionId,
-                  beforeRound: cut.beforeRound,
-                  throughMessageId: cut.throughMessageId,
-                  nextRoundMessageId: cut.nextRoundMessageId,
-                  workspace: workspacePath,
-                });
-                void requestBrowserProbe().then((installed) => setHandoff({ prompt, installed }));
-              }}
-            />
-            <div ref={threadEndRef} aria-hidden className="h-px w-full" />
+      {messages.length > 0 ? (
+        <div className="cs-thread-viewport relative flex min-h-0 flex-1 flex-col">
+          <div
+            ref={listRef}
+            className="cs-thread cs-overlay-scroll-host flex min-h-0 min-w-0 max-w-full flex-1 flex-col-reverse overflow-x-hidden overflow-y-auto pl-6 pr-8"
+          >
+            <div aria-hidden className="min-h-0 flex-1" />
+            <div data-thread-body="" className="min-w-0 max-w-full shrink-0 py-3">
+              <MessageThread
+                locale={locale}
+                sessionId={sessionId}
+                messages={messages}
+                isRunning={isRunning}
+                editingId={editingId}
+                models={models}
+                onStartEdit={onStartEdit}
+                onMessageMenu={openMessageMenu}
+                onPreview={openPreview}
+                onFork={onFork}
+                onRegenerate={onRegenerate}
+                canPushFeishu={canPushFeishu}
+                onPushFeishu={onPushFeishu}
+                onRestoreCheckpoint={(message) => setCheckpointTarget(message)}
+                onDeletePending={onDeletePending}
+                onContinue={(messageId) => {
+                  const cut = handoffCutoff(messages, messageId);
+                  if (!cut) return;
+                  const prompt = buildHandoffPrompt({
+                    locale,
+                    target: "browser",
+                    statePath: statePath ?? "",
+                    sessionId,
+                    beforeRound: cut.beforeRound,
+                    throughMessageId: cut.throughMessageId,
+                    nextRoundMessageId: cut.nextRoundMessageId,
+                    workspace: workspacePath,
+                  });
+                  void requestBrowserProbe().then((installed) => setHandoff({ prompt, installed }));
+                }}
+              />
+              <div ref={threadEndRef} aria-hidden className="h-px w-full" />
+            </div>
           </div>
+          <OverlayScrollbar scrollerRef={listRef} reversed />
+          {hasThreadNav(messages) ? (
+            <ThreadNav locale={locale} sessionId={sessionId} messages={messages} threadRef={listRef} />
+          ) : null}
         </div>
-      )}
-      <div className="sticky bottom-0 bg-gradient-to-t from-[var(--ink)] via-[var(--ink)] to-transparent px-3 pb-3 pt-2">
-        <div className="relative">
-          {awayFromBottom ? (
+      ) : null}
+      <div className={messages.length === 0
+        ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-6 py-4"
+        : "sticky bottom-0 bg-gradient-to-t from-[var(--content-surface)] via-[var(--content-surface)] to-transparent px-6 pb-3"}>
+        <div className={messages.length === 0 ? "my-auto w-full" : "relative"}>
+          {messages.length === 0 ? (
+            <p className="mb-6 w-full text-center text-[20px] font-medium leading-snug tracking-tight text-[var(--text)]">
+              {label("emptyHint")}
+            </p>
+          ) : null}
+          {awayFromBottom && messages.length > 0 ? (
             <div className="pointer-events-none absolute inset-x-0 bottom-full z-20 mb-4 flex justify-center">
               <IconButton
                 side="top"
@@ -990,6 +1072,7 @@ export function ChatPane({
             placeholder={label("placeholder")}
             menuOpen={atOpen}
             slashMenuOpen={slashOpen}
+            quickMenuOpen={quickOpen}
             onChange={setDraft}
             onSubmit={() => submit(true)}
             onPasteImages={(files) => void addPastedImages(files)}
@@ -999,6 +1082,8 @@ export function ChatPane({
             onAtQueryChange={handleAtQueryChange}
             onSlashTyped={onSlashTyped}
             onSlashQueryChange={handleSlashQueryChange}
+            onQuickTyped={onQuickTyped}
+            onQuickQueryChange={handleQuickQueryChange}
           />
           <div className="flex min-w-0 items-center gap-2">
             <div className="relative flex min-w-0 flex-1 items-center gap-1">
@@ -1072,6 +1157,20 @@ export function ChatPane({
                         }`}
                       >
                         <Slash size={COMPOSER_ICON_PX} />
+                      </IconButton>
+                    </span>
+                    <span ref={quickButtonRef}>
+                      <IconButton
+                        side="top"
+                        label={automationText(locale).quickCommands}
+                        tooltip={quickOpen ? false : undefined}
+                        onClick={startQuickMenu}
+                        disabled={locking}
+                        className={`flex h-7 w-7 items-center justify-center rounded-full hover:bg-[var(--hover)] disabled:opacity-30 disabled:hover:bg-transparent ${
+                          quickOpen ? "bg-[var(--hover)] text-[var(--brass)]" : "text-[var(--text)]"
+                        }`}
+                      >
+                        <Hash size={COMPOSER_ICON_PX} />
                       </IconButton>
                     </span>
                   </>
@@ -1150,9 +1249,20 @@ export function ChatPane({
                 skills={skills ?? []}
                 ignoreRef={slashButtonRef}
                 getAnchorRect={() => composerRef.current?.getCaretRect()}
-                onQuery={setSlashQuery}
                 onSelect={(skill) => composerRef.current?.insertSkill({ kind: "skill", name: skill.name })}
                 onClose={closeSlashMenu}
+              />
+              <QuickMenu
+                open={quickOpen}
+                locale={locale}
+                query={quickQuery}
+                commands={quickCommands ?? []}
+                ignoreRef={quickButtonRef}
+                getAnchorRect={() => composerRef.current?.getCaretRect()}
+                onSelect={(command) =>
+                  composerRef.current?.insertQuick({ kind: "quick", name: command.name, content: command.content })
+                }
+                onClose={closeQuickMenu}
               />
             </div>
             <div className="flex shrink-0 items-center justify-end gap-1.5">
@@ -1220,12 +1330,32 @@ export function ChatPane({
                   onMode={setSendMode}
                 />
               ) : null}
+              {feishuChat ? (
+                <FeishuChatButton
+                  label={feishuChat.label}
+                  active={feishuChat.active}
+                  busy={feishuChat.busy}
+                  iconOnly={iconOnly === true}
+                  onChat={feishuChat.onChat}
+                />
+              ) : null}
             </div>
             <ContextUsage locale={locale} usage={contextUsage} />
           </div>
         )}
         </div>
       </div>
+      {checkpointTarget ? (
+        <ConfirmDialog
+          locale={locale}
+          title={label("restoreCheckpointConfirmTitle")}
+          message={label("restoreCheckpointConfirmDetail")}
+          cancelLabel={label("restoreCheckpointCancel")}
+          confirmLabel={label("restoreCheckpointConfirmAction")}
+          onCancel={() => setCheckpointTarget(null)}
+          onConfirm={confirmRestoreCheckpoint}
+        />
+      ) : null}
       {messageMenu ? (
         <ContextMenu
           x={messageMenu.x}
@@ -1284,7 +1414,10 @@ const MessageThread = memo(function MessageThread({
   onPreview,
   onFork,
   onRegenerate,
+  onRestoreCheckpoint,
   onContinue,
+  canPushFeishu,
+  onPushFeishu,
   onDeletePending,
   onMessageMenu,
 }: {
@@ -1298,7 +1431,10 @@ const MessageThread = memo(function MessageThread({
   onPreview: (item: AttachmentItem) => void;
   onFork: (messageId: string) => void;
   onRegenerate: (messageId: string) => void;
+  onRestoreCheckpoint: (message: ChatMessage) => void;
   onContinue: (messageId: string) => void;
+  canPushFeishu?: boolean;
+  onPushFeishu?: (messageId: string, markdown: string) => Promise<boolean>;
   onDeletePending: (messageId: string) => void;
   onMessageMenu: (message: ChatMessage, x: number, y: number) => void;
 }) {
@@ -1310,12 +1446,36 @@ const MessageThread = memo(function MessageThread({
   // 挂着「等待」的引导消息不算已发送：舞台与直播态要按最后一条真正发出去的消息判断。
   const settledLast = lastSettled(messages);
   const awaitingStage = shouldShowAwaitingStage(isRunning, settledLast);
+  // 最新一轮对话进行中时隐藏全部恢复检查点，避免运行中误触中断当前轮。
   return (
     <>
       {messages.map((message, index) => {
-        const gap = index === 0 ? "" : message.role === "user" ? "mt-6" : "mt-3";
+        const gap = index === 0 || message.role === "user" ? "" : "mt-3";
+        const userText = message.role === "user" ? stripEnvPrompt(textOf(message.content)) : "";
         return message.role === "user" ? (
-          <div key={message.id} data-thread-anchor="" className={`flex flex-col items-end ${gap}`}>
+          <div
+            key={message.id}
+            data-user-turn-id={message.id}
+            data-thread-anchor=""
+            className={`group/user-turn flex min-w-0 max-w-full flex-col items-end ${gap}`}
+          >
+            {!message.pending && editingId !== message.id ? (
+              <div
+                className={`mb-2 flex w-full items-center gap-1.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover/user-turn:opacity-100 ${
+                  isRunning ? "invisible" : ""
+                }`}
+              >
+                <span aria-hidden className="h-px flex-1 bg-gradient-to-r from-transparent to-[var(--line)]" />
+                <RippleButton
+                  onClick={() => onRestoreCheckpoint(message)}
+                  className="flex shrink-0 select-none items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--muted)] hover:text-[var(--text)]"
+                >
+                  <RotateCcw size={11} aria-hidden />
+                  {t(locale, "restoreCheckpoint")}
+                </RippleButton>
+                <span aria-hidden className="h-px flex-1 bg-gradient-to-l from-transparent to-[var(--line)]" />
+              </div>
+            ) : null}
             <div
               role={message.pending || isRunning ? undefined : "button"}
               tabIndex={message.pending || isRunning ? undefined : 0}
@@ -1339,7 +1499,7 @@ const MessageThread = memo(function MessageThread({
                   onStartEdit(message);
                 }
               }}
-              className={`cs-user-bubble ml-auto w-fit max-w-[80%] break-words rounded-2xl rounded-br-sm bg-[var(--user)] px-3 py-2 text-left text-[13.5px] leading-[1.5] ${
+              className={`cs-user-bubble ml-auto w-fit min-w-0 max-w-[80%] break-words rounded-2xl rounded-br-sm bg-[var(--user)] px-3 py-2 text-left text-[13.5px] leading-[1.5] ${
                 editingId === message.id
                   ? "ring-1 ring-[var(--brass)]"
                   : isRunning || message.pending
@@ -1347,15 +1507,13 @@ const MessageThread = memo(function MessageThread({
                     : "cursor-pointer hover:bg-[var(--user-hover)]"
               }`}
             >
-              {stripEnvPrompt(textOf(message.content)) ? (
-                <UserRichText text={stripEnvPrompt(textOf(message.content))} />
-              ) : null}
+              {userText || message.sender ? <UserRichText text={userText} prefix={message.sender} /> : null}
               {message.attachments?.length ? (
                 <AttachmentChips
                   items={message.attachments}
                   previewLabel={t(locale, "previewImage")}
                   onPreview={onPreview}
-                  className={stripEnvPrompt(textOf(message.content)) ? "mt-2" : ""}
+                  className={userText ? "mt-2" : ""}
                 />
               ) : null}
             </div>
@@ -1374,7 +1532,7 @@ const MessageThread = memo(function MessageThread({
                   title={t(locale, "deletePending")}
                   aria-label={t(locale, "deletePending")}
                   onClick={() => onDeletePending(message.id)}
-                  className="rounded p-0.5 hover:text-[var(--text)]"
+                  className="rounded p-0.5 text-[var(--bad)] hover:opacity-75"
                 >
                   <Trash2 size={12} />
                 </RippleButton>
@@ -1397,6 +1555,8 @@ const MessageThread = memo(function MessageThread({
             onFork={() => onFork(message.id)}
             onRegenerate={() => onRegenerate(message.id)}
             onContinue={() => onContinue(message.id)}
+            canPushFeishu={canPushFeishu}
+            onPushFeishu={onPushFeishu ? (markdown) => onPushFeishu(message.id, markdown) : undefined}
             replyMarkdown={replyMarkdown(message.content)}
           >
             <AssistantMessage
@@ -1790,7 +1950,7 @@ function ModelSelect({
         }`}
       >
         {/* 与底部操作行同一套形态：无边框、无底色、无箭头，只有图标 + 文案。 */}
-        <Cpu size={COMPOSER_ICON_PX} className="shrink-0" />
+        <BrainCircuit size={COMPOSER_ICON_PX} className="shrink-0" />
         <span className="min-w-0 truncate">{label}</span>
         {ripples.map((ripple) => (
           <span
@@ -1819,7 +1979,8 @@ function ModelSelect({
             onPaste={(event) => event.stopPropagation()}
             onKeyDown={onFilterKeyDown}
           />
-          <div ref={listRef} className="max-h-56 overflow-y-auto py-1">
+          <div className="relative">
+          <div ref={listRef} className="cs-overlay-scroll-host max-h-56 overflow-y-auto py-1">
             {visible.length === 0 ? (
               <p className="px-2.5 py-1.5 text-[12px] text-[var(--muted)]">{t(locale, "noMatchingModels")}</p>
             ) : (
@@ -1880,6 +2041,8 @@ function ModelSelect({
               })
             )}
           </div>
+          <OverlayScrollbar scrollerRef={listRef} />
+          </div>
           {configs.length > 0 ? (
             <div className="shrink-0 border-t border-[var(--line)] py-1">
               {configs.map((option) => (
@@ -1926,8 +2089,8 @@ function ModelConfigRow({
             }`}
           >
             <span
-              className={`absolute top-0.5 h-3 w-3 rounded-full bg-[var(--panel)] transition-transform ${
-                on ? "translate-x-3.5" : "translate-x-0.5"
+              className={`absolute left-0.5 top-0.5 h-3 w-3 rounded-full bg-[var(--panel)] transition-transform ${
+                on ? "translate-x-3" : "translate-x-0"
               }`}
             />
           </span>
@@ -2005,6 +2168,7 @@ function sameMessageFrame(prev: MessageFrameProps, next: MessageFrameProps): boo
     prev.className === next.className &&
     prev.modelLabel === next.modelLabel &&
     prev.replyMarkdown === next.replyMarkdown &&
+    prev.canPushFeishu === next.canPushFeishu &&
     prev.children === next.children
   );
 }
@@ -2020,6 +2184,8 @@ type MessageFrameProps = {
   onFork: () => void;
   onRegenerate: () => void;
   onContinue: () => void;
+  canPushFeishu?: boolean;
+  onPushFeishu?: (markdown: string) => Promise<boolean>;
   children: ReactNode;
 };
 
@@ -2035,11 +2201,38 @@ const MessageFrame = memo(
     onFork,
     onRegenerate,
     onContinue,
+    canPushFeishu,
+    onPushFeishu,
     children,
   }: MessageFrameProps) {
   const [copied, setCopied] = useState(false);
+  const [pushing, setPushing] = useState(false);
+  const [pushed, setPushed] = useState(false);
   const copiedTimer = useRef<number>(0);
-  useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
+  const pushedTimer = useRef<number>(0);
+  useEffect(
+    () => () => {
+      window.clearTimeout(copiedTimer.current);
+      window.clearTimeout(pushedTimer.current);
+    },
+    [],
+  );
+  const pushMessage = async () => {
+    if (!markdown || !onPushFeishu || pushing) return;
+    setPushing(true);
+    try {
+      const ok = await onPushFeishu(markdown);
+      if (ok) {
+        setPushed(true);
+        window.clearTimeout(pushedTimer.current);
+        pushedTimer.current = window.setTimeout(() => setPushed(false), 1500);
+      }
+    } catch {
+      setPushed(false);
+    } finally {
+      setPushing(false);
+    }
+  };
   const copyReply = async () => {
     if (!markdown) return;
     try {
@@ -2052,12 +2245,12 @@ const MessageFrame = memo(
     }
   };
   return (
-    <div data-thread-anchor="" className={`group/msg relative ${className}${stage ? " cs-live-stage" : ""}`}>
+    <div data-thread-anchor="" className={`group/msg relative min-w-0 max-w-full ${className}${stage ? " cs-live-stage" : ""}`}>
       {children}
       {hideActions ? null : (
         <div
           className={`mt-1 flex items-center justify-between gap-2 transition-opacity ${
-            copied
+            copied || pushing || pushed
               ? "opacity-100"
               : "pointer-events-none opacity-0 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100"
           }`}
@@ -2070,6 +2263,30 @@ const MessageFrame = memo(
             <span />
           )}
           <div className="flex shrink-0 items-center gap-1">
+            {canPushFeishu ? (
+              <IconButton
+                label={t(locale, "pushToFeishu")}
+                disabled={!markdown || pushing}
+                onClick={() => void pushMessage()}
+                className={`group/push rounded p-1 ${
+                  pushed ? "text-[var(--ok)]" : "text-[var(--muted)] hover:text-[var(--text)]"
+                } ${markdown ? "" : "opacity-40"}`}
+              >
+                {pushed ? (
+                  <Check size={12} />
+                ) : pushing ? (
+                  <LoaderCircle size={12} className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <span className="relative block h-3.5 w-3.5" aria-hidden="true">
+                    <FeishuIcon size={14} mono className="absolute inset-0 brightness-150" />
+                    <FeishuIcon
+                      size={14}
+                      className="absolute inset-0 opacity-0 transition-opacity group-hover/push:opacity-100"
+                    />
+                  </span>
+                )}
+              </IconButton>
+            ) : null}
             <IconButton
               label={copied ? t(locale, "copiedReply") : t(locale, "copyReply")}
               disabled={!markdown}
@@ -2324,7 +2541,7 @@ const AssistantMessage = memo(
     // between them — comes back behind the worked-for fold once the turn ends.
     const last = content[lastIndex];
     return (
-      <div className="space-y-1">
+      <div className="min-w-0 max-w-full space-y-1">
         {content.map((part, index) => {
           if (part.type === "text") {
             return renderAssistantPart(part, index, locale, live, lastIndex, false);
@@ -2343,7 +2560,7 @@ const AssistantMessage = memo(
     );
   }
   return (
-    <div className="space-y-1">
+    <div className="min-w-0 max-w-full space-y-1">
       <TextFold label={processLabel(locale, durationMs)} paneClass="cs-process-scroll space-y-1">
         {process.map((part, index) =>
           renderAssistantPart(part, index, locale, undefined, undefined, hasToolCallAfter(content, index)),

@@ -15,6 +15,8 @@
   --ink-top: #12140e;
   --panel: #14160f;
   --panel-2: #1b1e16;
+  --surface: color-mix(in oklab, var(--panel) 88%, var(--ink));
+  --content-surface: #11130d;
   --line: #2c3124;
   --line-focus: color-mix(in oklab, var(--line) 78%, white);
   --text: #ece6d4;
@@ -32,6 +34,10 @@
   --hover-strong: rgb(255 255 255 / 0.08);
   --on-brass: #1a140b;
   --overlay: rgb(8 9 6 / 0.55);
+  --thread-nav-bg: rgb(0 0 0 / 0.24);
+  --scrollbar-thumb: rgb(163 155 132 / 0.55);
+  --scrollbar-thumb-hover: rgb(212 160 84 / 0.8);
+  --scrollbar-thumb-active: rgb(212 160 84 / 0.95);
   --glow: rgb(212 160 84 / 0.08);
 }
 
@@ -41,6 +47,8 @@
   --ink-top: #f6f7f8;
   --panel: #fbfbfc;
   --panel-2: #eef0f3;
+  --surface: color-mix(in oklab, var(--panel) 88%, var(--ink));
+  --content-surface: #f6f7f8;
   --line: #d4d7dc;
   --line-focus: color-mix(in oklab, var(--line) 78%, var(--text));
   --text: #1a2330;
@@ -58,11 +66,20 @@
   --hover-strong: rgb(26 35 48 / 0.05);
   --on-brass: #f4f8fc;
   --overlay: rgb(243 244 246 / 0.64);
+  --thread-nav-bg: rgb(18 20 16 / 0.09);
+  --scrollbar-thumb: rgb(90 104 118 / 0.45);
+  --scrollbar-thumb-hover: rgb(58 109 154 / 0.75);
+  --scrollbar-thumb-active: rgb(58 109 154 / 0.92);
   --glow: rgb(80 86 96 / 0.04);
 }
 
 * {
   box-sizing: border-box;
+  scrollbar-color: transparent transparent;
+}
+
+*[data-scrolling] {
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
 html,
@@ -71,7 +88,7 @@ body,
   height: 100%;
   margin: 0;
   overflow: hidden;
-  background: var(--ink);
+  background: var(--surface);
   color: var(--text);
   font-family: var(--vscode-font-family, ui-sans-serif, system-ui, sans-serif);
   font-weight: 400;
@@ -89,15 +106,90 @@ h6 {
 }
 
 body {
-  background-image:
-    radial-gradient(1200px 500px at 10% -10%, var(--glow), transparent 50%),
-    linear-gradient(180deg, var(--ink-top) 0%, var(--ink) 40%);
+  background: var(--surface);
+}
+
+.cs-main-pane {
+  position: relative;
+  margin: 0 0 4px 4px;
+  border-radius: 5px;
+  background: var(--content-surface);
+  transition: margin-left 300ms ease-out;
+}
+
+.cs-main-pane[data-drawer-pinned="true"] {
+  margin-left: 0;
+}
+
+.cs-main-pane::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 0.5px var(--line);
 }
 
 button,
 textarea,
 input {
   font: inherit;
+}
+
+.cs-drawer-overlay {
+  padding-top: 3rem;
+  background: linear-gradient(to bottom, transparent 0, transparent 3rem, var(--surface) 3rem);
+}
+
+.cs-drawer-overlay::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: -4px;
+  bottom: 0;
+  width: 4px;
+}
+
+.cs-session-row {
+  position: relative;
+  isolation: isolate;
+}
+
+.cs-session-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: -1;
+  border-radius: 0;
+  background: transparent;
+  opacity: 0.8;
+  pointer-events: none;
+  transition:
+    top 300ms ease-out,
+    right 300ms ease-out,
+    bottom 300ms ease-out,
+    left 300ms ease-out,
+    border-radius 300ms ease-out;
+}
+
+.cs-drawer-sidebar .cs-session-row::before {
+  top: 2px;
+  right: 4px;
+  bottom: 2px;
+  left: 4px;
+  border-radius: 5px;
+}
+
+.cs-session-row[data-highlighted="true"]::before {
+  background: var(--hover-strong);
+}
+
+.cs-session-row[data-active="true"]:not([data-highlighted="true"])::before {
+  background: color-mix(in oklab, var(--brass) 16%, transparent);
 }
 
 .cs-model-filter,
@@ -369,6 +461,10 @@ mark.cs-at-match {
 }
 
 .markdown {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   font-size: 13.5px;
   line-height: 1.6;
   color: var(--text);
@@ -383,6 +479,9 @@ mark.cs-at-match {
 }
 
 .markdown code {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   font-family: "IBM Plex Mono", monospace;
   font-size: 12px;
   background: var(--code-inline);
@@ -392,6 +491,8 @@ mark.cs-at-match {
 }
 
 .markdown pre {
+  min-width: 0;
+  max-width: 100%;
   background: var(--code);
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -401,13 +502,26 @@ mark.cs-at-match {
 }
 
 .markdown pre code {
+  display: block;
+  max-width: 100%;
   background: none;
   border: 0;
   padding: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .markdown a {
   color: var(--brass);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.markdown img,
+.markdown video {
+  max-width: 100%;
+  height: auto;
 }
 
 .markdown ul,
@@ -424,6 +538,8 @@ mark.cs-at-match {
 }
 
 .markdown .cs-md-table {
+  min-width: 0;
+  max-width: 100%;
   margin: 0.6em 0;
   overflow-x: auto;
 }
@@ -441,6 +557,8 @@ mark.cs-at-match {
   padding: 0.35em 0.6em;
   text-align: left;
   vertical-align: top;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .markdown th {
@@ -449,6 +567,8 @@ mark.cs-at-match {
 }
 
 .cs-mermaid {
+  min-width: 0;
+  max-width: 100%;
   margin: 0.6em 0;
   overflow-x: auto;
   border: 1px solid var(--line);
@@ -457,7 +577,164 @@ mark.cs-at-match {
   padding: 10px 8px;
 }
 
+.cs-thread-nav {
+  border-radius: 3px;
+  background-color: transparent;
+  transition: background-color 140ms ease;
+}
+
+.cs-thread-nav:hover,
+.cs-thread-nav:focus-visible {
+  background-color: var(--thread-nav-bg);
+}
+
+.cs-thread-nav-dot {
+  position: relative;
+  display: block;
+  width: 4px;
+  height: 4px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background-color: var(--muted);
+  opacity: 0.45;
+  cursor: pointer;
+  appearance: none;
+  transition:
+    transform 120ms ease,
+    opacity 140ms ease,
+    background-color 140ms ease;
+}
+
+.cs-thread-nav-dot::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+}
+
+.cs-thread-nav-dot[data-active="true"] {
+  background-color: var(--brass);
+  opacity: 1;
+}
+
+.cs-thread-nav-dot:hover,
+.cs-thread-nav-dot:focus-visible {
+  background-color: var(--brass);
+  opacity: 1;
+  transform: scale(1.25);
+}
+
+.cs-thread-nav-dot:focus-visible {
+  outline: 1px solid var(--brass);
+  outline-offset: 2px;
+}
+
+.cs-thread-viewport::before,
+.cs-thread-viewport::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  left: 0;
+  z-index: 5;
+  height: 36px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.cs-thread-viewport::before {
+  top: 0;
+  background: linear-gradient(
+    to bottom,
+    var(--content-surface) 0%,
+    color-mix(in srgb, var(--content-surface) 82%, transparent) 38%,
+    color-mix(in srgb, var(--content-surface) 34%, transparent) 70%,
+    transparent 100%
+  );
+}
+
+.cs-thread-viewport::after {
+  bottom: 0;
+  background: linear-gradient(
+    to top,
+    var(--content-surface) 0%,
+    color-mix(in srgb, var(--content-surface) 82%, transparent) 38%,
+    color-mix(in srgb, var(--content-surface) 34%, transparent) 70%,
+    transparent 100%
+  );
+}
+
+.cs-thread-viewport[data-fade-top="true"]::before,
+.cs-thread-viewport[data-fade-bottom="true"]::after {
+  opacity: 1;
+}
+
+.cs-overlay-scroll-host {
+  scrollbar-width: none;
+}
+
+.cs-overlay-scroll-host::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.cs-overlay-scrollbar {
+  position: absolute;
+  top: 4px;
+  right: 0;
+  bottom: 4px;
+  z-index: 10;
+  width: 8px;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+
+.cs-overlay-scrollbar[data-scrollable="false"] {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.cs-overlay-scrollbar[data-visible="true"],
+.cs-overlay-scrollbar:hover,
+.cs-overlay-scrollbar[data-dragging="true"] {
+  opacity: 1;
+}
+
+.cs-overlay-scrollbar-thumb {
+  position: absolute;
+  left: 1px;
+  width: 6px;
+  border-radius: 9999px;
+  background-color: var(--scrollbar-thumb);
+  cursor: pointer;
+  touch-action: none;
+  transition: background-color 140ms ease;
+}
+
+.cs-overlay-scrollbar:hover .cs-overlay-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb-hover);
+}
+
+.cs-overlay-scrollbar[data-dragging="true"] .cs-overlay-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb-active);
+}
+
+.cs-user-bubble {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 .cs-thread {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
   /* Keep the transcript selectable even if something upstream left
      `user-select: none` on the body. Chips still opt out below. */
   -webkit-user-select: text;
@@ -515,7 +792,10 @@ textarea,
 }
 
 .cs-process-scroll {
+  min-width: 0;
+  max-width: 100%;
   max-height: min(36vh, 16rem);
+  overflow-x: hidden;
   overflow-y: auto;
 }
 
@@ -535,8 +815,13 @@ textarea,
 }
 
 .cs-fold-scroll {
+  min-width: 0;
+  max-width: 100%;
   max-height: 10lh;
+  overflow-x: hidden;
   overflow-y: auto;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   font-size: 11px;
   line-height: 1.625;
 }
@@ -561,13 +846,13 @@ textarea,
 
 .cs-process-scrim-top {
   top: 0;
-  background: linear-gradient(to bottom, var(--ink), transparent);
+  background: linear-gradient(to bottom, var(--content-surface), transparent);
   mix-blend-mode: multiply;
 }
 
 .cs-process-scrim-bottom {
   bottom: 0;
-  background: linear-gradient(to top, var(--ink), transparent);
+  background: linear-gradient(to top, var(--content-surface), transparent);
   mix-blend-mode: multiply;
 }
 

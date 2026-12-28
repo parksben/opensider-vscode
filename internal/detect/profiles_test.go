@@ -5,6 +5,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"opensidervscode/internal/paths"
 )
 
 func TestRovoProfileUsesStandaloneCLI(t *testing.T) {
@@ -34,6 +36,36 @@ func TestRovoProfileUsesStandaloneCLI(t *testing.T) {
 	}
 }
 
+func TestClaudeProfilePrefersPrefixBin(t *testing.T) {
+	p := ProfileByID("claude")
+	if p == nil {
+		t.Fatal("missing claude profile")
+	}
+	want := filepath.Join(paths.ClaudeACPBinDir(), "claude-agent-acp")
+	if len(p.Launches) == 0 || p.Launches[0].Command != want {
+		t.Fatalf("first launch %q, want %q", p.Launches[0].Command, want)
+	}
+	if !strings.Contains(p.LoginHint, "OpenSider install") || !strings.Contains(p.LoginHint, "claude") {
+		t.Fatalf("login hint %q", p.LoginHint)
+	}
+}
+
+// Codex 和 Claude 一样：本体不带 ACP，第一位要试 runtime 里那份适配器，
+// 否则 install 自动装好的适配器不会被探测到。
+func TestCodexProfilePrefersPrefixBin(t *testing.T) {
+	p := ProfileByID("codex")
+	if p == nil {
+		t.Fatal("missing codex profile")
+	}
+	want := filepath.Join(paths.CodexACPBinDir(), "codex-acp")
+	if len(p.Launches) == 0 || p.Launches[0].Command != want {
+		t.Fatalf("first launch %q, want %q", p.Launches[0].Command, want)
+	}
+	if !strings.Contains(p.LoginHint, "OpenSider install") || !strings.Contains(p.LoginHint, "codex") {
+		t.Fatalf("login hint %q", p.LoginHint)
+	}
+}
+
 // Hermes 自带 ACP server：规范入口是 `hermes acp`，老安装没有子命令时退到
 // 独立启动器 `hermes-acp`。
 func TestHermesProfileLaunchesACP(t *testing.T) {
@@ -58,5 +90,18 @@ func TestHermesProfileLaunchesACP(t *testing.T) {
 	}
 	if !strings.Contains(p.LoginHint, "hermes setup") {
 		t.Fatalf("login hint %q", p.LoginHint)
+	}
+}
+
+func TestOpenCodeProfileDisablesEmbeddedNativeAddons(t *testing.T) {
+	p := ProfileByID("opencode")
+	if p == nil {
+		t.Fatal("missing opencode profile")
+	}
+	if p.Env["OPENCODE_DISABLE_FFF"] != "true" {
+		t.Fatalf("opencode profile must disable embedded fff: %#v", p.Env)
+	}
+	if p.Env["OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER"] != "true" {
+		t.Fatalf("opencode profile must disable file watcher addon: %#v", p.Env)
 	}
 }

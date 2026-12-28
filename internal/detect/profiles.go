@@ -79,11 +79,14 @@ func Profiles() []AgentProfile {
 			Mark:     "opencode",
 			Launches: []Launch{{Command: "opencode", Args: []string{"acp"}}},
 			// opencode 启动时会把内嵌的 fff 原生库解压到 TMPDIR，而 TMPDIR 是
-			// VS Code 拉起的 Host 建的，解压出来的 dylib 会带上
+			// Chrome 拉起的 Host 建的，解压出来的 dylib 会带上
 			// com.apple.quarantine。每开一次会话就多一个隔离的 Mach-O，dlopen
 			// 时 Gatekeeper 就弹一次「无法验证开发者」。让它走内置实现，从源头
 			// 上不再产出隔离文件。
-			Env:          map[string]string{"OPENCODE_DISABLE_FFF": "true"},
+			Env: map[string]string{
+				"OPENCODE_DISABLE_FFF":                      "true",
+				"OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER": "true",
+			},
 			Auth:         AuthKind{Type: "none"},
 			ContextFiles: []string{"AGENTS.md"},
 			ListModels:   "opencode-models",
@@ -132,7 +135,7 @@ func Profiles() []AgentProfile {
 			ContextFiles:   []string{"AGENTS.md", "CLAUDE.md"},
 			VendorPrefixes: []string{"_claude/"},
 			Caps:           stdCaps(protocol.AgentCaps{Todos: true}),
-			LoginHint:      "Install the ACP adapter via the OpenSider setup skill, then sign in with `claude`.",
+			LoginHint:      "Re-run OpenSider install to add the ACP adapter, then sign in with `claude`.",
 		},
 		{
 			ID:   "codex",
@@ -149,7 +152,7 @@ func Profiles() []AgentProfile {
 			Auth:         AuthKind{Type: "none"},
 			ContextFiles: []string{"AGENTS.md"},
 			Caps:         stdCaps(protocol.AgentCaps{Plans: true}),
-			LoginHint:    "Install the ACP adapter via the OpenSider setup skill, then sign in with `codex`.",
+			LoginHint:    "Re-run OpenSider install to add the ACP adapter, then sign in with `codex`.",
 		},
 		{
 			ID:   "gemini",

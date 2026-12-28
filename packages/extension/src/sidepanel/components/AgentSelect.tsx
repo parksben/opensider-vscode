@@ -1,11 +1,12 @@
 import type { AgentInfo } from "@shared";
-import { Bot } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Locale } from "../i18n";
 import { t } from "../i18n";
 import { COMPOSER_ICON_PX } from "../layout";
 import { useRipple } from "../useRipple";
+import { AgentIcon } from "./agent-icons";
+import { OverlayScrollbar } from "./OverlayScrollbar";
 import { RippleButton } from "./RippleButton";
 
 export function AgentSelect({
@@ -26,6 +27,7 @@ export function AgentSelect({
   const [menuBox, setMenuBox] = useState<{ top: number; left: number; width: number }>();
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const { ripples, spawn, done } = useRipple();
   const current = agents.find((item) => item.id === selectedId) ?? agents[0];
 
@@ -105,7 +107,7 @@ export function AgentSelect({
           open ? "bg-[var(--hover)] text-[var(--text)]" : "text-[var(--muted)]"
         }`}
       >
-        <Bot size={COMPOSER_ICON_PX} className="shrink-0" />
+        <AgentIcon mark={current.mark} size={COMPOSER_ICON_PX} className="shrink-0" />
         <span className="min-w-0 truncate">{current.name}</span>
         {ripples.map((ripple) => (
           <span
@@ -121,8 +123,9 @@ export function AgentSelect({
             <div
               ref={menuRef}
               style={{ top: menuBox.top, left: menuBox.left, minWidth: menuBox.width }}
-              className="fixed z-[70] max-h-64 overflow-y-auto rounded-lg border border-[var(--line)] bg-[var(--panel)] py-1 shadow-xl"
+              className="fixed z-[70] flex max-h-64 flex-col overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--panel)] shadow-xl"
             >
+              <div ref={listRef} className="cs-overlay-scroll-host min-h-0 flex-1 overflow-y-auto py-1">
               {agents.map((agent) => {
                 const active = agent.id === current.id;
                 return (
@@ -140,6 +143,8 @@ export function AgentSelect({
                   </RippleButton>
                 );
               })}
+              </div>
+              <OverlayScrollbar scrollerRef={listRef} />
             </div>,
             document.body,
           )

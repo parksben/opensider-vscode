@@ -5,14 +5,23 @@ import type {
   AgentOption,
   AgentProgress,
   AttachmentItem,
+  AutomationState,
+  ConnectorJournalEvent,
+  ConnectorOnboarding,
+  ConnectorView,
   ContextUsage,
+  DaemonStatus,
+  FeishuBinding,
   ExtToHost,
   HostToExt,
   HostStatusState,
   FsPickMode,
   SkillItem,
+  SystemPermission,
+  SystemPermissionsReport,
   TerminalState,
 } from "@shared";
+import { ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { encodeBase64, fileToBase64, type DropPlan } from "./file-drop";
 import { blobUrlFromBase64Chunks, isAttachedImagePath } from "./image-preview";
@@ -20,21 +29,38 @@ import { activeFileForPrompt, sameActiveFileDisplay, type ActiveFile } from "@sh
 import { applyAcpUpdate, createUserMessage, usageFromUpdate } from "./acp-messages";
 import { ARCHIVE_CHECK_MS, ARCHIVE_REQUEST_TIMEOUT_MS, ARCHIVE_RETRY_MS, pickSessionsToArchive } from "./archive";
 import { StateChunkSink } from "../state-transfer";
-import { ACTIVE_FILE_EVENT, connectSidebar, TERMINAL_EVENT, WORKSPACE_EVENT } from "./bridge";
+import { ACTIVE_FILE_EVENT, connectSidebar, DETACH_EVENT, TERMINAL_EVENT, toggleDetached, WORKSPACE_EVENT } from "./bridge";
 import { changedFilesOf } from "./changed-files";
+import { openAgentLink } from "./open-link";
+import { checkpointRestoreTarget } from "./checkpoint";
 import type { ChatMessage, PermissionRequest, PlanPrompt, QuestionPrompt, TodoItem } from "./chat-types";
 import { AgentSetup } from "./components/AgentSetup";
 import { ChatPane } from "./components/ChatPane";
+import { CronListPage, QuickListPage } from "./components/AutomationPages";
+import { CronHistoryPage } from "./components/AutomationHistoryPage";
+import { AutomationModal, type AutomationDialogState, type AutomationMeta, type AutomationRequester } from "./components/AutomationModal";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { AgentPage } from "./components/AgentPage";
+import { ConnectorsPage, type ConnectorsData } from "./components/ConnectorsPage";
+import { FeishuGroupsPage } from "./components/FeishuGroupsPage";
 import { Header } from "./components/Header";
+import { NavRail } from "./components/NavRail";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { UninstallDialog } from "./components/UninstallDialog";
 import { COMPOSER_ACTION_FLAT_PX, ICON_ONLY_MAIN_PX, MODEL_NARROW_MAIN_PX } from "./layout";
 import { PermissionBar } from "./components/PermissionBar";
 import { SessionDrawer } from "./components/SessionDrawer";
+import { SettingsPage } from "./components/SettingsPage";
+import { automationText } from "./automation-copy";
+import { connectorErrorText } from "./connector-errors";
+import { connectorSetupPrompt, type ConnectorSetupOptions } from "./connector-setup";
 import { applyLocale, detectBrowserLocale, readCachedLocale, writeCachedLocale, t, type Locale } from "./i18n";
 import { BindRegistry, findSessionIdByAcpId } from "./session-bind";
+import { displayMentionText, mentionsOf } from "./mentions";
+import { buildTitlePrompt, resolveTitleResponse, titleRequestDecision, titleSeed, type TitleJob } from "./title";
 import { IDLE_STEER_BOUNDARY, steerBoundaryStep, type SteerBoundaryState } from "./steer-boundary";
+import { optionApplyKey, optionMemoryFor, planOptionMemory, rememberOption, type AgentOptionMemory } from "./agent-option-memory";
+import { enabledAgents, isLastEnabledAgent, pickAgentCandidate } from "./agent-selection";
 import { adoptableCurrentId, modelForSession, withSessionModel } from "./model-memory";
 import {
   applyResolvedTheme,
@@ -46,7 +72,14 @@ import {
   type ThemePreference,
 } from "./theme";
 import type { QueuedMessage } from "./queued-message";
-import { displayVersion, isNewer, type ReleaseCheckState } from "./version";
+import {
+  canAutoPopupRelease,
+  displayVersion,
+  isNewer,
+  parseReleasePopupAt,
+  RELEASE_POPUP_KEY,
+  type ReleaseCheckState,
+} from "./version";
 import {
   buildForkContext,
   applyProviderBinding,
@@ -66,8 +99,7 @@ import {
   SESSION_DRAWER_DEFAULT,
   settleFinishedContent,
   isPlaceholderTitle,
-  nextSessionTitle,
-  titleFromMessages,
+  stripEnvPrompt,
   toPersistedState,
   wrapUserPrompt,
   wrapForkContext,
@@ -76,8 +108,14 @@ import {
   type AgentMode,
   type ArchivedSessionBody,
   type LoadedState,
+  type MainTab,
   type Session,
 } from "./persist";
+import { isFeishuGroupWelcomeMessage } from "./feishu-welcome";
+import { detachFeishuBinding } from "./feishu-detach";
+import { mergeFeishuAssistantMessage, mergeFeishuJournalMessages, parseFeishuStreamEvent } from "./feishu-stream";
+import { applyTurnSnapshot } from "./turn-replay";
+import { pickSelectableSessionId } from "./session-selection";
 
 /** How long the bridge may take to answer a file upload before we call it silent. */
 const HOST_FILE_TIMEOUT_MS = 20_000;
@@ -86,15 +124,54 @@ const EXTENSION_VERSION = window.__opensiderExtensionVersion ?? "";
 const CHECK_FEEDBACK_MS = 1500;
 /** A manual check the host never answers (offline) flips to failure after this. */
 const CHECK_WATCHDOG_MS = 8000;
+/** Delay before an auto-hidden drawer closes after pointer leave; re-entering cancels it. */
+const DRAWER_CLOSE_DELAY_MS = 300;
 /**
  * 状态持久化的合并窗口。一次流式回复里 `sessions` 会被改几十次，每次都序列化整份状态
  * （含所有会话正文）并写出去会持续占满主线程；等这一小段时间只写最后一次，内容不变、
  * CPU 从「每字一遍」降到「每 500ms 一遍」。
  */
 const PERSIST_DEBOUNCE_MS = 500;
+/** Session-scoped messages wait for local state hydration before they are replayed. */
+const SESSION_SCOPED_TYPES: ReadonlySet<string> = new Set([
+  "update",
+  "turn.replay",
+  "turns.running",
+  "connectors.feishuReplay",
+  "replay.done",
+  "turn.end",
+  "permission",
+  "cursor",
+]);
+const MAX_DEFERRED_MESSAGES = 3000;
+/** How long to wait for a generated title before dropping the request. */
+const TITLE_REQUEST_TIMEOUT_MS = 45_000;
+
+type TitleRequest = {
+  localId: string;
+  contentKey: string;
+  attemptKey: string;
+};
+
+type StreamBatchOptions = { modelId?: string; modelName?: string; assistantId?: string };
+type StreamBatchItem = { update: Record<string, unknown>; options?: StreamBatchOptions };
+
+function formatTitleText(text: string): string {
+  return displayMentionText(stripEnvPrompt(text)).trim();
+}
+
+function selectableFallback(sessions: Session[]): { sessions: Session[]; selectedId: string } {
+  const selectedId = pickSelectableSessionId(sessions);
+  if (selectedId) return { sessions, selectedId };
+  const created = emptySession();
+  return { sessions: [...sessions, created], selectedId: created.id };
+}
 
 export function App() {
   const [hydrated, setHydrated] = useState(false);
+  const replayReadyRef = useRef(false);
+  const deferredRef = useRef<HostToExt[]>([]);
+  const replayingDeferredRef = useRef(false);
   const [hostMirrorReady, setHostMirrorReady] = useState(false);
   const loadedRef = useRef<LoadedState | null>(null);
   // 本地热缓存读完之前收到的宿主镜像先存这里：等两边都到齐再按 preferHostState 定胜负，
@@ -117,26 +194,64 @@ export function App() {
   const skillsRef = useRef<SkillItem[]>([]);
   const [agentModeId, setAgentModeId] = useState("");
   const [agentModeByProvider, setAgentModeByProvider] = useState<Record<string, string>>({});
-  // 引擎广告的其它配置项（推理档位 / 模型开关…）与用户选中的值。值按 Agent 记
-  // （configId → value），与模式记忆同一路子；没广告过就是这家不支持，控件不出现。
+  // 引擎广告的其它配置项（推理档位 / 模型开关…）与用户选中的值。按
+  // provider → model → configId 记，不同模型的同一种档位互不影响。
   const [agentOptions, setAgentOptions] = useState<AgentOption[]>([]);
-  const [agentOptionByProvider, setAgentOptionByProvider] = useState<Record<string, Record<string, string>>>({});
+  const [agentOptionByModel, setAgentOptionByModel] = useState<AgentOptionMemory>({});
   const [selectedProviderId, setSelectedProviderId] = useState("");
   const [onboardingCompleted, setOnboardingCompleted] = useState(false);
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [sawAgents, setSawAgents] = useState(false);
   const [progress, setProgress] = useState<AgentProgress>();
-  const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<MainTab>("sessions");
+  const [panelDetached, setPanelDetached] = useState(() => Boolean(window.__opensiderDetached));
+  const wasDetachedRef = useRef(panelDetached);
+  const [sessionsUnseen, setSessionsUnseen] = useState(false);
+  const [automation, setAutomation] = useState<AutomationState>({ crons: [], quicks: [] });
+  const [automationMeta, setAutomationMeta] = useState<AutomationMeta>({});
+  const [automationDialog, setAutomationDialog] = useState<AutomationDialogState | null>(null);
+  const [automationHistoryId, setAutomationHistoryId] = useState<string | null>(null);
+  const automationPendingRef = useRef(new Map<string, (msg: HostToExt) => void>());
+  const [connectorsData, setConnectorsData] = useState<ConnectorsData | null>(null);
+  const connectorsDataRef = useRef<ConnectorsData | null>(null);
+  const feishuGroupsAvailable = Boolean(connectorsData?.feishu.enabled);
+  const connectorRequestsRef = useRef(
+    new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: number }>(),
+  );
+  const sessionCommandHandlerRef = useRef<(msg: Extract<HostToExt, { type: "sessions.command" }>) => void>(() => undefined);
+  const feishuCreatingRef = useRef<Set<string>>(new Set());
+  const [feishuCreatingIds, setFeishuCreatingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const agentPendingRef = useRef(new Map<string, (msg: HostToExt) => void>());
+  const [drawerPinned, setDrawerPinned] = useState(panelDetached);
+  const [drawerOverlayOpen, setDrawerOverlayOpen] = useState(false);
+  const togglePanelWindow = useCallback(() => {
+    if (!panelDetached) {
+      setDrawerPinned(true);
+      setDrawerOverlayOpen(false);
+    }
+    toggleDetached();
+  }, [panelDetached]);
+  const [systemPermissions, setSystemPermissions] = useState<SystemPermissionsReport>();
+  const [permissionsLoading, setPermissionsLoading] = useState(false);
   // Bumped on a resend/edit (a replay turn): truncating the tail shrinks the transcript,
   // and the panel releases its height reserve so no blank gap is left behind.
   const [replaySeq, setReplaySeq] = useState(0);
+  const [titleRevision, setTitleRevision] = useState(0);
   const [release, setRelease] = useState<{ version: string; latest: string }>();
   const [updateOpen, setUpdateOpen] = useState(false);
   const [uninstallOpen, setUninstallOpen] = useState(false);
   const [checkState, setCheckState] = useState<ReleaseCheckState>("idle");
   const checkPendingRef = useRef(false);
+  const manualCheckIdRef = useRef<string | undefined>(undefined);
   const checkWatchdogRef = useRef(0);
   const checkResetRef = useRef(0);
+  const updateOpenRef = useRef(false);
+  updateOpenRef.current = updateOpen;
+  const releasePopupAtRef = useRef(0);
+  const releasePopupReadyRef = useRef(false);
+  const pendingReleaseAnnounceRef = useRef<{ version: string; latest: string } | undefined>(undefined);
+  const settingsCheckRef = useRef<{ requestId: string; timer: number } | undefined>(undefined);
+  const lastObservedTabRef = useRef<MainTab | undefined>(undefined);
   const [drawerWidth, setDrawerWidth] = useState(SESSION_DRAWER_DEFAULT);
   // 底部操作行那几个下拉是否已收成纯图标。它们比别的控件更早没地方，所以单独一个阈值。
   const [iconOnly, setIconOnly] = useState(false);
@@ -174,11 +289,25 @@ export function App() {
   const [plans, setPlans] = useState<Record<string, PlanPrompt>>({});
 
   const sendRef = useRef<(msg: ExtToHost) => void>(() => undefined);
+  const requestAutomation = useCallback<AutomationRequester>((msg, timeoutMs = 15_000) => {
+    return new Promise((resolve, reject) => {
+      const requestId = crypto.randomUUID();
+      const timer = window.setTimeout(() => {
+        automationPendingRef.current.delete(requestId);
+        reject(new Error("timed out"));
+      }, timeoutMs);
+      automationPendingRef.current.set(requestId, (reply) => {
+        window.clearTimeout(timer);
+        resolve(reply);
+      });
+      sendRef.current({ ...msg, requestId } as ExtToHost);
+    });
+  }, []);
   const reconnectRef = useRef<() => void>(() => undefined);
   const statusRef = useRef(status);
   const selectedIdRef = useRef(selectedId);
   const sessionsRef = useRef(sessions);
-  const streamBatchRef = useRef(new Map<string, Record<string, unknown>[]>());
+  const streamBatchRef = useRef(new Map<string, StreamBatchItem[]>());
   const streamBatchFrameRef = useRef<number>(0);
   const streamBatchTimerRef = useRef<number>(0);
   /** 在飞的会话请求（new/use/fork/prompt）：requestId ↔ 本地会话，回执按 id 精确配对。 */
@@ -188,6 +317,7 @@ export function App() {
     text: string;
     attachments: AttachmentItem[];
     context?: string;
+    messageId?: string;
   }>());
   const localeRef = useRef(locale);
   const selectedModelRef = useRef(selectedModelId);
@@ -196,8 +326,8 @@ export function App() {
   const shareActiveFileRef = useRef(shareActiveFile);
   const agentModesRef = useRef<AgentModeOption[]>([]);
   const agentModeByProviderRef = useRef<Record<string, string>>({});
-  const agentOptionByProviderRef = useRef<Record<string, Record<string, string>>>({});
-  // 已经发出去的「用户选中的配置项值」（configId=value），避免 Host 推回的旧值反复重发。
+  const agentOptionByModelRef = useRef<AgentOptionMemory>({});
+  // 已经发出去的「用户选中的配置项值」（modelId + configId + value），避免 Host 推回的旧值反复重发。
   const appliedAgentOptionRef = useRef<Set<string>>(new Set());
   const selectedProviderRef = useRef(selectedProviderId);
   const onboardingRef = useRef(onboardingCompleted);
@@ -206,7 +336,7 @@ export function App() {
   const rollbackRef = useRef<{ providerId: string; wasReady: boolean } | null>(null);
   const skipIdleConnectRef = useRef(false);
   /** 切换 Agent 前的高危确认：跑着的任务会被 Host 停掉旧 runtime 而中断，先问一句。 */
-  const [agentSwitch, setAgentSwitch] = useState<{ providerId: string; running: number }>();
+  const [agentSwitch, setAgentSwitch] = useState<{ providerId: string; running: number; restoreAgentId?: string }>();
   // Host 是否已经扫完 Agent 列表（agents / idle 任一条到过）。自动连接的判断要等它。
   const hostScannedRef = useRef(false);
   const agentsRef = useRef<AgentInfo[]>([]);
@@ -238,6 +368,17 @@ export function App() {
   // 已经发出去的「用户选中的模式」，避免 Host 推回的旧值把它反复重发。
   const appliedAgentModeRef = useRef("");
   const runningIdsRef = useRef<Set<string>>(new Set());
+  const activeTabRef = useRef<MainTab>(activeTab);
+  activeTabRef.current = activeTab;
+  const permissionsRequestRef = useRef("");
+  const permissionsRequestSilentRef = useRef(false);
+  const permissionsHostReadyRef = useRef(false);
+  const permissionsWatchdogRef = useRef(0);
+  const drawerCloseTimerRef = useRef(0);
+  const drawerPinnedRef = useRef(false);
+  const titleJobsRef = useRef(new Map<string, TitleJob>());
+  const titleRequestsRef = useRef(new Map<string, TitleRequest>());
+  const titleTimersRef = useRef(new Map<string, number>());
   /** 归档检查的节流：hydration + host 镜像就绪后跑第一次，之后每 30 分钟一次。 */
   const lastArchiveCheckRef = useRef(0);
   /**
@@ -257,6 +398,11 @@ export function App() {
   const restoreSinks = useRef(new Map<string, StateChunkSink>());
   const restoreTargets = useRef(new Map<string, string>());
   const queuesRef = useRef<Record<string, QueuedMessage[]>>({});
+  /** Feishu main session: optimistic user messages not yet journaled, and messages removed by rewind. */
+  const feishuMainPendingIdsRef = useRef<Set<string>>(new Set());
+  const feishuMainRemovedIdsRef = useRef<Set<string>>(new Set());
+  /** In-flight Feishu streamed assistant messages: assistant message id → local session id. */
+  const feishuStreamingAssistantIdsRef = useRef<Map<string, string>>(new Map());
   const editingQueueRef = useRef<{ sessionId: string; id: string } | null>(null);
   const flushQueueRef = useRef<(sessionId: string) => void>(() => undefined);
   const flushSteerHoldRef = useRef<(sessionId: string) => void>(() => undefined);
@@ -285,15 +431,30 @@ export function App() {
   skillsRef.current = skills;
   agentsRef.current = agents;
   agentModeByProviderRef.current = agentModeByProvider;
-  agentOptionByProviderRef.current = agentOptionByProvider;
+  agentOptionByModelRef.current = agentOptionByModel;
+  drawerPinnedRef.current = drawerPinned;
   selectedProviderRef.current = selectedProviderId;
   onboardingRef.current = onboardingCompleted;
+  connectorsDataRef.current = connectorsData;
+
+  const currentOptionModelId = () => {
+    const session = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
+    return (
+      modelForSession(
+        session,
+        selectedProviderRef.current,
+        selectedModelByProviderRef.current,
+        selectedModelRef.current,
+      ) ||
+      selectedModelRef.current ||
+      ""
+    );
+  };
 
   const applyLoaded = (state: LoadedState) => {
-    const nextSessions = state.sessions.length > 0 ? state.sessions : [emptySession()];
-    const nextSelectedId = nextSessions.some((session) => session.id === state.selectedId)
-      ? state.selectedId
-      : nextSessions[0].id;
+    const fallback = selectableFallback(state.sessions.length > 0 ? state.sessions : [emptySession()]);
+    const nextSessions = fallback.sessions;
+    const nextSelectedId = pickSelectableSessionId(nextSessions, state.selectedId);
     applyLocale(state.locale);
     setLocale(state.locale);
     applyThemePreference(state.theme);
@@ -312,10 +473,12 @@ export function App() {
     setSelectedModelByProvider(state.selectedModelByProvider);
     setAgentMode(state.agentMode);
     setAgentModeByProvider(state.agentModeByProvider);
-    setAgentOptionByProvider(state.agentOptionByProvider);
+    setAgentOptionByModel(state.agentOptionByModel);
     setSelectedProviderId(state.selectedProviderId);
     setOnboardingCompleted(state.onboardingCompleted);
-    setSessionsOpen(state.sessionsOpen);
+    setActiveTab(state.activeTab);
+    setDrawerPinned(panelDetached || state.drawerPinned);
+    setDrawerOverlayOpen(false);
     setDrawerWidth(state.sessionDrawerWidth);
     setDeletedSessions(state.deletedSessions);
     setShareActiveFile(state.shareActiveFile);
@@ -375,6 +538,11 @@ export function App() {
       sessionId,
       requestId,
       interrupt,
+      localSessionId: localId,
+      modelId: selectedModelRef.current,
+      ...(meta?.messageId ? { messageId: meta.messageId } : {}),
+      ...(meta?.userText !== undefined ? { userText: meta.userText } : {}),
+      ...(meta?.userAttachments?.length ? { userAttachments: meta.userAttachments } : {}),
       ...(steer ? { steer } : {}),
       ...(skillPrefix ? { skillPrefix } : {}),
       ...(currentFile ? { currentFile } : {}),
@@ -383,12 +551,13 @@ export function App() {
   };
 
   const tryBindCurrent = () => {
+    if (!replayReadyRef.current) return;
     if (statusRef.current !== "ready") return;
     if (bindRegistry.current.hasPendingBinds()) return;
     const list = sessionsRef.current;
     const id = selectedIdRef.current || list[0]?.id;
     const session = list.find((item) => item.id === id);
-    if (!session) return;
+    if (!session || session.feishuMain || session.archivedAt) return;
     if (runningIdsRef.current.has(session.id)) return;
     const providerId = selectedProviderRef.current;
     const acpId = boundAcpId(session, providerId);
@@ -406,7 +575,7 @@ export function App() {
   };
 
   const requestConnect = (providerId: string, via: "user" | "auto" = "user") => {
-    if (!providerId) return;
+    if (!providerId || !enabledAgents(agentsRef.current).some((agent) => agent.id === providerId)) return;
     // 用户自己发的（点 Agent、点连接）：取消标记到此为止，以后照常自动连。
     if (via === "user") skipIdleConnectRef.current = false;
     if (connectedProviderRef.current === providerId && statusRef.current === "ready") return;
@@ -447,7 +616,7 @@ export function App() {
       providerId,
       policy: agentModeRef.current,
       modeId: agentModeByProviderRef.current[providerId] || undefined,
-      optionValues: agentOptionByProviderRef.current[providerId] || undefined,
+      optionValuesByModel: agentOptionByModelRef.current[providerId] || undefined,
     });
   };
 
@@ -461,6 +630,7 @@ export function App() {
    * 状态的沙箱能稳定复现）。所以：两条消息分支与 hydration 完成之后都调它。
    */
   const autoConnectTarget = (list: AgentInfo[] = agentsRef.current): string => {
+    if (!replayReadyRef.current) return "";
     if (!onboardingRef.current) return "";
     // 用户刚取消过：不要再自动连（这个标记由用户自己的动作解除，见 requestConnect）。
     if (skipIdleConnectRef.current) return "";
@@ -469,7 +639,7 @@ export function App() {
     // Host 还没扫完 Agent 列表（只报过 starting）：这会儿连上去会和它自己的扫描撞车。
     if (!hostScannedRef.current) return "";
     if (statusRef.current !== "idle" && statusRef.current !== "starting") return "";
-    return selectedProviderRef.current || list[0]?.id || "";
+    return pickAgentCandidate(list, [selectedProviderRef.current]);
   };
 
   /**
@@ -479,7 +649,7 @@ export function App() {
    * 那是恢复、不是切换；点子已经连着的那家也不弹（requestConnect 本来就会自己 return）。
    */
   const pickAgent = (providerId: string) => {
-    if (!providerId) return;
+    if (!providerId || !enabledAgents(agentsRef.current).some((agent) => agent.id === providerId)) return;
     if (providerId === connectedProviderRef.current && statusRef.current === "ready") {
       // 已经连着这家：`requestConnect` 会直接返回，所以这里必须自己把「显示」纠正回来。
       // 显示和真正连着的不一致时（典型是旧镜像回灌过状态），用户点它就是在说「我要这家」——
@@ -513,6 +683,33 @@ export function App() {
     if (!target) return;
     finishAllTurns();
     requestConnect(target.providerId);
+  };
+
+  const setAgentEnabled = useCallback((id: string, enabled: boolean) => {
+    return new Promise<{ ok: boolean; error?: string }>((resolve) => {
+      const requestId = crypto.randomUUID();
+      const timer = window.setTimeout(() => {
+        agentPendingRef.current.delete(requestId);
+        resolve({ ok: false, error: "timeout" });
+      }, 10_000);
+      agentPendingRef.current.set(requestId, (msg) => {
+        window.clearTimeout(timer);
+        if (msg.type === "agent.enableResult") resolve({ ok: msg.ok, error: msg.error });
+        else resolve({ ok: false });
+      });
+      sendRef.current({ type: "agent.setEnabled", requestId, id, enabled });
+    });
+  }, []);
+
+  const toggleAgentEnabled = async (id: string, enabled: boolean) => {
+    if (!enabled && isLastEnabledAgent(agentsRef.current, id)) return;
+    await setAgentEnabled(id, enabled);
+  };
+
+  const cancelAgentSwitch = () => {
+    const target = agentSwitch;
+    setAgentSwitch(undefined);
+    if (target?.restoreAgentId) void setAgentEnabled(target.restoreAgentId, true);
   };
 
   const cancelConnect = () => {
@@ -606,10 +803,34 @@ export function App() {
     };
   }, []);
 
-  const selected = useMemo(
-    () => sessions.find((session) => session.id === selectedId) ?? sessions[0],
-    [sessions, selectedId],
-  );
+  useEffect(() => {
+    const onDetach = (event: Event) => {
+      const detached = Boolean((event as CustomEvent<boolean>).detail);
+      const wasDetached = wasDetachedRef.current;
+      wasDetachedRef.current = detached;
+      setPanelDetached(detached);
+      if (detached) {
+        setDrawerPinned(true);
+        setDrawerOverlayOpen(false);
+      } else if (wasDetached) {
+        setDrawerPinned(false);
+        setDrawerOverlayOpen(false);
+      }
+    };
+    window.addEventListener(DETACH_EVENT, onDetach);
+    return () => window.removeEventListener(DETACH_EVENT, onDetach);
+  }, []);
+
+  const selected = useMemo(() => {
+    const current = sessions.find((session) => session.id === selectedId);
+    if (current && !current.archivedAt) return current;
+    return sessions.find((session) => !session.archivedAt) ?? sessions[0];
+  }, [sessions, selectedId]);
+
+  useEffect(() => {
+    if (!hydrated || !selected || selected.id === selectedId) return;
+    setSelectedId(selected.id);
+  }, [hydrated, selected, selectedId]);
 
   const selectedAgent = agents.find((agent) => agent.id === selectedProviderId);
   const steerAvailable = selectedAgent?.caps.steer === true;
@@ -629,6 +850,205 @@ export function App() {
 
   const patchSession = (id: string, updater: (session: Session) => Session) => {
     setSessions((current) => current.map((session) => (session.id === id ? updater(session) : session)));
+  };
+
+  const finishPermissionsRequest = () => {
+    window.clearTimeout(permissionsWatchdogRef.current);
+    permissionsWatchdogRef.current = 0;
+    permissionsRequestRef.current = "";
+    permissionsRequestSilentRef.current = false;
+    setPermissionsLoading(false);
+  };
+
+  const requestPermissions = (
+    kind: "status" | "open",
+    capabilities?: SystemPermission[],
+    options?: { silent?: boolean },
+  ) => {
+    const silent = options?.silent === true;
+    if (silent && permissionsRequestRef.current) return;
+    const currentStatus = statusRef.current;
+    if (currentStatus !== "ready" && currentStatus !== "idle") {
+      if (
+        !silent &&
+        currentStatus !== "starting" &&
+        currentStatus !== "connecting"
+      ) {
+        setSystemPermissions({
+          platform: "",
+          rows: [],
+          error: t(localeRef.current, "permissionsUnavailable"),
+        });
+        setPermissionsLoading(false);
+      }
+      return;
+    }
+    const requestId = crypto.randomUUID();
+    permissionsRequestRef.current = requestId;
+    permissionsRequestSilentRef.current = silent;
+    if (!silent) setPermissionsLoading(true);
+    window.clearTimeout(permissionsWatchdogRef.current);
+    permissionsWatchdogRef.current = window.setTimeout(() => {
+      if (permissionsRequestRef.current !== requestId) return;
+      const wasSilent = permissionsRequestSilentRef.current;
+      permissionsRequestRef.current = "";
+      permissionsRequestSilentRef.current = false;
+      if (wasSilent) return;
+      setPermissionsLoading(false);
+      setSystemPermissions((current) => current ?? {
+        platform: "",
+        rows: [],
+        error: t(localeRef.current, "permissionsUnavailable"),
+      });
+    }, silent ? 8_000 : 15_000);
+    const locale = localeRef.current;
+    if (kind === "status") {
+      sendRef.current({ type: "permissions.status", requestId, locale });
+    } else {
+      sendRef.current({ type: "permissions.open", requestId, locale, capabilities });
+    }
+  };
+
+  const refreshSystemPermissions = (options?: { silent?: boolean }) =>
+    requestPermissions("status", undefined, options);
+  const openSystemPermissions = (capabilities?: SystemPermission[]) =>
+    requestPermissions("open", capabilities);
+
+  useEffect(() => {
+    if (status === "ready" || status === "idle") {
+      sendRef.current({ type: "automation.list" });
+    }
+  }, [status]);
+
+  useEffect(() => {
+    const hostReady = status === "ready" || status === "idle";
+    if (activeTab === "crons" && hostReady && automation.hasUnseenRuns) {
+      sendRef.current({ type: "automation.crons.markViewed" });
+    }
+  }, [activeTab, status, automation.hasUnseenRuns]);
+
+  useEffect(() => {
+    if (activeTab === "sessions") setSessionsUnseen(false);
+  }, [activeTab]);
+
+  useEffect(() => {
+    const hostReady = status === "ready" || status === "idle";
+    if (activeTab === "settings" && hostReady && !permissionsHostReadyRef.current) {
+      refreshSystemPermissions();
+    }
+    permissionsHostReadyRef.current = hostReady;
+  }, [activeTab, status]);
+
+  useEffect(() => {
+    if (activeTab === "settings" && lastObservedTabRef.current !== "settings") {
+      requestSettingsReleaseCheck();
+    }
+    lastObservedTabRef.current = activeTab;
+  }, [activeTab]);
+
+  const openSessionDrawer = useCallback(() => {
+    window.clearTimeout(drawerCloseTimerRef.current);
+    drawerCloseTimerRef.current = 0;
+    setDrawerOverlayOpen(true);
+  }, []);
+
+  const closeSessionDrawerSoon = useCallback(() => {
+    window.clearTimeout(drawerCloseTimerRef.current);
+    drawerCloseTimerRef.current = window.setTimeout(() => {
+      drawerCloseTimerRef.current = 0;
+      setDrawerOverlayOpen(false);
+    }, DRAWER_CLOSE_DELAY_MS);
+  }, []);
+
+  const closeSessionDrawer = useCallback(() => {
+    window.clearTimeout(drawerCloseTimerRef.current);
+    drawerCloseTimerRef.current = 0;
+    setDrawerOverlayOpen(false);
+  }, []);
+
+  const resizeSessionDrawer = useCallback((nextWidth: number) => {
+    setDrawerWidth(clampSessionDrawerWidth(nextWidth));
+  }, []);
+
+  useEffect(() => {
+    if (activeTab !== "sessions" || drawerPinned) closeSessionDrawer();
+  }, [activeTab, drawerPinned, closeSessionDrawer]);
+
+  const cancelTitleJob = (localId: string) => {
+    const job = titleJobsRef.current.get(localId);
+    if (!job) return;
+    titleJobsRef.current.delete(localId);
+    if (!job.requestId) return;
+    titleRequestsRef.current.delete(job.requestId);
+    const timer = titleTimersRef.current.get(job.requestId);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      titleTimersRef.current.delete(job.requestId);
+    }
+  };
+
+  const settleTitleRequest = (requestId: string, rawTitle?: string) => {
+    const request = titleRequestsRef.current.get(requestId);
+    if (!request) return;
+    titleRequestsRef.current.delete(requestId);
+    const timer = titleTimersRef.current.get(requestId);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      titleTimersRef.current.delete(requestId);
+    }
+    const job = titleJobsRef.current.get(request.localId);
+    if (!job || job.requestId !== requestId) return;
+    const session = sessionsRef.current.find((item) => item.id === request.localId);
+    if (!session) {
+      titleJobsRef.current.delete(request.localId);
+      return;
+    }
+    const resolution = resolveTitleResponse({
+      sessionTitle: session.title,
+      titleManual: session.titleManual,
+      archived: Boolean(session.archivedAt),
+      currentSeed: titleSeed(session.messages, formatTitleText),
+      requestContentKey: request.contentKey,
+      requestAttemptKey: request.attemptKey,
+      rawTitle,
+    });
+    if (resolution.action === "ignore") {
+      titleJobsRef.current.delete(request.localId);
+      return;
+    }
+    if (resolution.action === "apply" && resolution.title) {
+      const title = resolution.title;
+      patchSession(request.localId, (item) => {
+        if (item.archivedAt || item.titleManual || !isPlaceholderTitle(item.title)) return item;
+        return { ...item, title, updatedAt: new Date().toISOString() };
+      });
+      titleJobsRef.current.delete(request.localId);
+      return;
+    }
+    if (resolution.action === "failed") {
+      titleJobsRef.current.set(request.localId, {
+        state: "failed",
+        contentKey: request.contentKey,
+        attemptKey: request.attemptKey,
+      });
+      return;
+    }
+    titleJobsRef.current.delete(request.localId);
+    setTitleRevision((value) => value + 1);
+  };
+
+  const resetPendingTitleJobs = () => {
+    for (const timer of titleTimersRef.current.values()) window.clearTimeout(timer);
+    titleTimersRef.current.clear();
+    titleRequestsRef.current.clear();
+    let changed = false;
+    for (const [localId, job] of titleJobsRef.current) {
+      if (job.state === "pending") {
+        titleJobsRef.current.delete(localId);
+        changed = true;
+      }
+    }
+    if (changed) setTitleRevision((value) => value + 1);
   };
 
   const beginTurn = (id: string) => {
@@ -674,7 +1094,6 @@ export function App() {
         return {
           ...session,
           messages,
-          title: nextSessionTitle(session, messages),
           updatedAt: new Date().toISOString(),
         };
       }),
@@ -731,15 +1150,56 @@ export function App() {
     checkResetRef.current = window.setTimeout(() => setCheckState("idle"), CHECK_FEEDBACK_MS);
   };
 
+  const persistReleasePopupAt = (at: number) => {
+    releasePopupAtRef.current = at;
+    try {
+      void Promise.resolve(chrome.storage.local.set({ [RELEASE_POPUP_KEY]: at })).catch(() => undefined);
+    } catch {
+      // Storage unavailable (unit/preview contexts): the in-memory throttle still applies.
+    }
+  };
+
+  const openReleaseDialog = (bypassThrottle: boolean) => {
+    if (updateOpenRef.current) return;
+    const now = Date.now();
+    if (!bypassThrottle && !canAutoPopupRelease(releasePopupAtRef.current, now)) return;
+    persistReleasePopupAt(now);
+    updateOpenRef.current = true;
+    setUpdateOpen(true);
+  };
+
+  const autoAnnounceRelease = (next: { version: string; latest: string }) => {
+    if (!releasePopupReadyRef.current) {
+      pendingReleaseAnnounceRef.current = next;
+      return;
+    }
+    if (!(isNewer(next.latest, EXTENSION_VERSION) || isNewer(next.latest, next.version))) return;
+    openReleaseDialog(false);
+  };
+
+  const requestSettingsReleaseCheck = () => {
+    const current = settingsCheckRef.current;
+    if (current) window.clearTimeout(current.timer);
+    const requestId = crypto.randomUUID();
+    const timer = window.setTimeout(() => {
+      if (settingsCheckRef.current?.requestId === requestId) settingsCheckRef.current = undefined;
+    }, CHECK_WATCHDOG_MS);
+    settingsCheckRef.current = { requestId, timer };
+    sendRef.current({ type: "release.check", announce: true, requestId });
+  };
+
   const runCheckUpdate = () => {
     if (checkPendingRef.current) return;
     checkPendingRef.current = true;
+    const requestId = crypto.randomUUID();
+    manualCheckIdRef.current = requestId;
     setCheckState("checking");
-    sendRef.current({ type: "release.check" });
+    sendRef.current({ type: "release.check", requestId });
     window.clearTimeout(checkWatchdogRef.current);
     checkWatchdogRef.current = window.setTimeout(() => {
       if (!checkPendingRef.current) return;
       checkPendingRef.current = false;
+      manualCheckIdRef.current = undefined;
       flashCheckState("failed");
     }, CHECK_WATCHDOG_MS);
   };
@@ -823,38 +1283,670 @@ export function App() {
     const modelName =
       models.find((item) => item.id === modelId)?.name ||
       (!modelId || modelId === "auto" ? "Auto" : modelId);
-    batch.forEach((updates, localId) => {
+    const defaultModel = { modelId, modelName };
+    batch.forEach((items, localId) => {
       updateSessionMessages(localId, (current) => {
         let next = current;
-        for (const update of updates) {
-          next = applyAcpUpdate(next, update, { modelId, modelName });
+        for (const item of items) {
+          next = applyAcpUpdate(next, item.update, item.options ?? defaultModel);
         }
         return next;
       });
     });
   };
 
-  const queueStreamUpdate = (localId: string, update: Record<string, unknown>) => {
+  const queueStreamUpdate = (
+    localId: string,
+    update: Record<string, unknown>,
+    options?: StreamBatchOptions,
+  ) => {
     const batch = streamBatchRef.current;
-    const updates = batch.get(localId);
-    if (updates) updates.push(update);
-    else batch.set(localId, [update]);
+    const items = batch.get(localId);
+    const item: StreamBatchItem = { update, options };
+    if (items) items.push(item);
+    else batch.set(localId, [item]);
     if (streamBatchFrameRef.current) return;
     streamBatchFrameRef.current = requestAnimationFrame(flushStreamBatch);
     streamBatchTimerRef.current = window.setTimeout(flushStreamBatch, 100);
   };
 
+  const markQuickCommandsUsed = (text: string) => {
+    const names = new Set<string>();
+    for (const mention of mentionsOf(text)) {
+      if (mention.kind === "quick" && mention.name.trim()) names.add(mention.name.trim());
+    }
+    for (const name of names) sendRef.current({ type: "automation.quick.used", name });
+  };
+
+  const settleAutomationRequest = (requestId: string | undefined, msg: HostToExt) => {
+    if (!requestId) return;
+    const settle = automationPendingRef.current.get(requestId);
+    if (!settle) return;
+    automationPendingRef.current.delete(requestId);
+    settle(msg);
+  };
+
+  const connectorCommand = (command: string, payload?: Record<string, unknown>) =>
+    new Promise<unknown>((resolve, reject) => {
+      if (statusRef.current === "missing" || statusRef.current === "error") {
+        reject(new Error(t(localeRef.current, "offlineSend")));
+        return;
+      }
+      const requestId = crypto.randomUUID();
+      const timer = window.setTimeout(() => {
+        connectorRequestsRef.current.delete(requestId);
+        reject(new Error(t(localeRef.current, "connectorsConnectFailed")));
+      }, 70_000);
+      connectorRequestsRef.current.set(requestId, { resolve, reject, timer });
+      sendRef.current({ type: "connectors.command", requestId, command, payload });
+    });
+
+  const journalMessageToChat = (
+    event: ConnectorJournalEvent,
+    includeSender = false,
+  ): ChatMessage | undefined => {
+    if (event.type !== "message" || !event.id || !event.role || isFeishuGroupWelcomeMessage(event.id)) return undefined;
+    const attachments: AttachmentItem[] = (event.attachments ?? []).map((item) => ({
+      path: item.path,
+      name: item.name,
+      kind: /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(item.path) ? "image" : "file",
+    }));
+    const sender = event.sender?.trim();
+    return {
+      id: event.id,
+      role: event.role,
+      content: [{ type: "text", text: event.text ?? "" }],
+      createdAt: new Date(event.createdAt ?? Date.now()),
+      attachments: attachments.length ? attachments : undefined,
+      sender: includeSender && sender ? sender : undefined,
+    };
+  };
+
+  const mergeJournalMessages = (existing: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] =>
+    mergeFeishuJournalMessages(existing, incoming);
+
+  const buildFeishuMainSession = (events: ConnectorJournalEvent[], previous?: Session): Session => {
+    const removed = feishuMainRemovedIdsRef.current;
+    const incoming = events
+      .map((event) => journalMessageToChat(event))
+      .filter((item): item is ChatMessage => item !== undefined)
+      .filter((item) => !removed.has(item.id));
+    const incomingIds = new Set(incoming.map((item) => item.id));
+    for (const id of [...feishuMainPendingIdsRef.current]) {
+      if (incomingIds.has(id)) feishuMainPendingIdsRef.current.delete(id);
+    }
+    const previousById = new Map((previous?.messages ?? []).map((item) => [item.id, item]));
+    const messages = new Map<string, ChatMessage>();
+    for (const message of incoming) {
+      const existing = previousById.get(message.id);
+      if (existing) {
+        messages.set(
+          message.id,
+          message.role === "assistant" ? mergeFeishuAssistantMessage(existing, message) : existing,
+        );
+      } else {
+        messages.set(message.id, message);
+      }
+    }
+    for (const message of previous?.messages ?? []) {
+      if (removed.has(message.id) || messages.has(message.id)) continue;
+      if (
+        feishuMainPendingIdsRef.current.has(message.id) ||
+        feishuStreamingAssistantIdsRef.current.get(message.id) === "feishu-main"
+      ) {
+        messages.set(message.id, message);
+      }
+    }
+    const sorted = [...messages.values()].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+    const first = sorted[0]?.createdAt;
+    const last = sorted[sorted.length - 1]?.createdAt;
+    const base = previous ?? emptySession({ id: "feishu-main" });
+    return {
+      ...base,
+      id: "feishu-main",
+      feishuMain: true,
+      title: "",
+      pinnedAt: "9999-12-31T23:59:59.999Z",
+      acpSessionId: undefined,
+      acpByProvider: undefined,
+      createdAt: previous?.createdAt ?? (first ? first.toISOString() : new Date().toISOString()),
+      updatedAt: last ? last.toISOString() : (previous?.updatedAt ?? new Date().toISOString()),
+      messages: sorted,
+      todos: previous?.todos ?? [],
+    };
+  };
+
+  const applyFeishuMainRewind = (fromMessageId: string) => {
+    const main = sessionsRef.current.find((item) => item.id === "feishu-main");
+    if (main) {
+      const index = main.messages.findIndex((item) => item.id === fromMessageId);
+      if (index >= 0) {
+        for (const message of main.messages.slice(index)) {
+          feishuMainRemovedIdsRef.current.add(message.id);
+          feishuMainPendingIdsRef.current.delete(message.id);
+          feishuStreamingAssistantIdsRef.current.delete(message.id);
+        }
+      }
+    }
+    setSessions((current) =>
+      current.map((session) => {
+        if (session.id !== "feishu-main") return session;
+        const index = session.messages.findIndex((item) => item.id === fromMessageId);
+        if (index < 0) return session;
+        return {
+          ...session,
+          messages: session.messages.slice(0, index),
+          todos: [],
+          updatedAt: new Date().toISOString(),
+        };
+      }),
+    );
+    if (queuesRef.current["feishu-main"]) {
+      const next = { ...queuesRef.current };
+      delete next["feishu-main"];
+      queuesRef.current = next;
+      setQueues(next);
+    }
+    if (editingQueueRef.current?.sessionId === "feishu-main") editingQueueRef.current = null;
+    clearSteerAwaitingRef.current("feishu-main");
+  };
+
+  const adoptBinding = (binding: FeishuBinding) => {
+    if (!binding.sessionId || binding.sessionId === "feishu-main" || !binding.acpSessionId) return;
+    if (runningIdsRef.current.has(binding.sessionId)) return;
+    setSessions((current) =>
+      current.map((session) =>
+        session.id === binding.sessionId
+          ? bindAcpSession(session, binding.providerId || selectedProviderRef.current, binding.acpSessionId!)
+          : session,
+      ),
+    );
+  };
+
+  const handleConnectorsState = (msg: Extract<HostToExt, { type: "connectors.state" }>) => {
+    const next: ConnectorsData = {
+      views: msg.views ?? [],
+      secretBackend: msg.secretBackend,
+      feishu: msg.feishu ?? { bindings: [], state: null, enabled: false },
+      journals: msg.journals ?? {},
+      onboarding: msg.onboarding ?? null,
+      daemon: msg.daemon,
+    };
+    connectorsDataRef.current = next;
+    setConnectorsData(next);
+    for (const binding of next.feishu.bindings ?? []) adoptBinding(binding);
+    const externalBindings = new Map(
+      (next.feishu.bindings ?? [])
+        .filter((binding) => binding.origin === "external")
+        .map((binding) => [binding.sessionId, binding]),
+    );
+    setSessions((current) => {
+      let list = [...current];
+      for (const [sessionId, events] of Object.entries(next.journals ?? {})) {
+        if (sessionId === "feishu-main") continue;
+        const externalBinding = externalBindings.get(sessionId);
+        const includeSender = Boolean(externalBinding) || sessionId.startsWith("feishu-group-");
+        const incoming = events
+          .map((event) => journalMessageToChat(event, includeSender))
+          .filter((item): item is ChatMessage => Boolean(item));
+        let index = list.findIndex((item) => item.id === sessionId);
+        if (index < 0) {
+          if (!includeSender || incoming.length === 0) continue;
+          const title = externalBinding?.name?.trim() || sessionId.replace(/^feishu-group-/, "");
+          const first = incoming[0].createdAt.toISOString();
+          const last = incoming[incoming.length - 1].createdAt.toISOString();
+          list.push(emptySession({ id: sessionId, title, createdAt: first, updatedAt: last }));
+          index = list.length - 1;
+        }
+        const session = list[index];
+        const bindingEvent = [...events].reverse().find((event) => event.type === "binding" && event.acpSessionId);
+        let updated: Session = {
+          ...session,
+          messages: mergeJournalMessages(session.messages, incoming),
+        };
+        const acpSessionId = bindingEvent?.acpSessionId || externalBinding?.acpSessionId;
+        if (acpSessionId && !runningIdsRef.current.has(sessionId)) {
+          updated = bindAcpSession(
+            updated,
+            bindingEvent?.providerId || externalBinding?.providerId || selectedProviderRef.current,
+            acpSessionId,
+          );
+        }
+        list[index] = updated;
+      }
+      if (next.feishu.enabled) {
+        const previousMain = list.find((item) => item.id === "feishu-main");
+        const main = buildFeishuMainSession(next.journals?.["feishu-main"] ?? [], previousMain);
+        list = [main, ...list.filter((item) => item.id !== "feishu-main")];
+      } else if (list.some((item) => item.id === "feishu-main")) {
+        list = list.filter((item) => item.id !== "feishu-main");
+        const fallback = selectableFallback(list);
+        list = fallback.sessions;
+        if (selectedIdRef.current === "feishu-main") {
+          const target = fallback.selectedId;
+          queueMicrotask(() => setSelectedId(target));
+        }
+      }
+      return list;
+    });
+  };
+
+  const appendFeishuJournalMessage = (sessionId: string, event: ConnectorJournalEvent) => {
+    const externalSession =
+      sessionId.startsWith("feishu-group-") ||
+      Boolean(
+        connectorsDataRef.current?.feishu.bindings.some(
+          (binding) => binding.sessionId === sessionId && binding.origin === "external",
+        ),
+      );
+    const message = journalMessageToChat(event, externalSession);
+    if (!message) return;
+    if (message.role === "assistant") feishuStreamingAssistantIdsRef.current.delete(message.id);
+    if (sessionId === "feishu-main") {
+      if (feishuMainRemovedIdsRef.current.has(message.id)) return;
+      feishuMainPendingIdsRef.current.delete(message.id);
+    }
+    setSessions((current) => {
+      if (sessionId === "feishu-main") {
+        const existing = current.find((item) => item.id === "feishu-main");
+        const base = existing ?? buildFeishuMainSession([], undefined);
+        const kept = base.messages.filter((item) => !feishuMainRemovedIdsRef.current.has(item.id));
+        const updated: Session = {
+          ...base,
+          messages: mergeJournalMessages(kept, [message]),
+          updatedAt: message.createdAt.toISOString(),
+        };
+        return [updated, ...current.filter((item) => item.id !== "feishu-main")];
+      }
+      const existing = current.find((session) => session.id === sessionId);
+      if (existing) {
+        return current.map((session) =>
+          session.id === sessionId
+            ? {
+                ...session,
+                messages: mergeJournalMessages(session.messages, [message]),
+                updatedAt: message.createdAt.toISOString(),
+              }
+            : session,
+        );
+      }
+      if (!externalSession) return current;
+      const binding = connectorsDataRef.current?.feishu.bindings.find((item) => item.sessionId === sessionId);
+      const title = binding?.name?.trim() || sessionId.replace(/^feishu-group-/, "");
+      const created = emptySession({
+        id: sessionId,
+        title,
+        createdAt: message.createdAt.toISOString(),
+        updatedAt: message.createdAt.toISOString(),
+        messages: [message],
+      });
+      return [...current, created];
+    });
+  };
+
+  const handleConnectorDaemonEvent = (event: string, payload: unknown) => {
+    const data = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+    if (event === "daemon.status") {
+      setConnectorsData((current) => (current ? { ...current, daemon: data as DaemonStatus } : current));
+      return;
+    }
+    if (event === "feishu.message") {
+      const sessionId = typeof data.sessionId === "string" ? data.sessionId : "";
+      const raw = data.message && typeof data.message === "object" ? (data.message as Record<string, unknown>) : undefined;
+      if (!sessionId || !raw) return;
+      appendFeishuJournalMessage(sessionId, {
+        type: "message",
+        id: typeof raw.id === "string" ? raw.id : undefined,
+        role: raw.role === "assistant" ? "assistant" : "user",
+        text: typeof raw.text === "string" ? raw.text : "",
+        attachments: Array.isArray(raw.attachments)
+          ? (raw.attachments as ConnectorJournalEvent["attachments"])
+          : undefined,
+        sender: typeof raw.sender === "string" ? raw.sender : undefined,
+        source: typeof raw.source === "string" ? raw.source : undefined,
+        createdAt: typeof raw.createdAt === "string" ? raw.createdAt : undefined,
+      });
+      return;
+    }
+    if (event === "feishu.update") {
+      const parsed = parseFeishuStreamEvent(data);
+      if (!parsed) return;
+      const usage = usageFromUpdate(parsed.update);
+      if (usage) {
+        setContextUsage(usage);
+        return;
+      }
+      if (parsed.assistantId) {
+        feishuStreamingAssistantIdsRef.current.set(parsed.assistantId, parsed.sessionId);
+      }
+      const modelId = parsed.modelId || selectedModelRef.current;
+      const modelName =
+        models.find((item) => item.id === modelId)?.name ||
+        (!modelId || modelId === "auto" ? "Auto" : modelId);
+      queueStreamUpdate(parsed.sessionId, parsed.update, {
+        modelId,
+        modelName,
+        assistantId: parsed.assistantId,
+      });
+      return;
+    }
+    if (event === "feishu.busy") {
+      const sessionId = typeof data.sessionId === "string" ? data.sessionId : "";
+      if (!sessionId) return;
+      const busy = data.busy === true;
+      if (busy) {
+        if (!runningIdsRef.current.has(sessionId)) beginTurn(sessionId);
+      } else {
+        for (const [assistantId, target] of feishuStreamingAssistantIdsRef.current) {
+          if (target === sessionId) feishuStreamingAssistantIdsRef.current.delete(assistantId);
+        }
+        finishTurn(sessionId);
+        clearSteerAwaitingRef.current(sessionId);
+        if (!takeFromQueue(sessionId)) flushSteerHoldRef.current(sessionId);
+      }
+      return;
+    }
+    if (event === "feishu.mainRewound") {
+      const fromMessageId = typeof data.fromMessageId === "string" ? data.fromMessageId : "";
+      if (fromMessageId) applyFeishuMainRewind(fromMessageId);
+      return;
+    }
+    if (event === "feishu.binding") {
+      const binding = data.binding as FeishuBinding | undefined;
+      if (!binding?.chatId) return;
+      setConnectorsData((current) => {
+        if (!current) return current;
+        const bindings = [...current.feishu.bindings.filter((item) => item.chatId !== binding.chatId), binding];
+        return { ...current, feishu: { ...current.feishu, bindings } };
+      });
+      adoptBinding(binding);
+      if (binding.origin === "external" && binding.sessionId) {
+        const title = binding.name?.trim();
+        const fallback = binding.sessionId.replace(/^feishu-group-/, "");
+        if (title) {
+          setSessions((current) =>
+            current.map((session) =>
+              session.id === binding.sessionId && (!session.title.trim() || session.title === fallback)
+                ? { ...session, title }
+                : session,
+            ),
+          );
+        }
+      }
+      return;
+    }
+    if (event === "feishu.bindings") {
+      const bindings = Array.isArray(data.bindings) ? (data.bindings as FeishuBinding[]) : [];
+      setConnectorsData((current) =>
+        current ? { ...current, feishu: { ...current.feishu, bindings } } : current,
+      );
+      bindings.forEach(adoptBinding);
+      setSessions((current) => {
+        let changed = false;
+        const next = current.map((session) => {
+          const binding = bindings.find(
+            (item) => item.origin === "external" && item.sessionId === session.id,
+          );
+          const title = binding?.name?.trim();
+          const fallback = binding?.sessionId.replace(/^feishu-group-/, "");
+          if (!title || (session.title.trim() && session.title !== fallback)) return session;
+          changed = true;
+          return { ...session, title };
+        });
+        return changed ? next : current;
+      });
+      return;
+    }
+    if (event === "feishu.binding.removed") {
+      const chatId = typeof data.chatId === "string" ? data.chatId : "";
+      const sessionId = typeof data.sessionId === "string" ? data.sessionId : "";
+      setConnectorsData((current) =>
+        current
+          ? {
+              ...current,
+              feishu: {
+                ...current.feishu,
+                bindings: current.feishu.bindings.filter((item) => item.chatId !== chatId),
+              },
+            }
+          : current,
+      );
+      if (data.clearSession === true && sessionId && sessionId !== "feishu-main") {
+        setSessions((current) => {
+          const fallback = selectableFallback(current.filter((item) => item.id !== sessionId));
+          if (selectedIdRef.current === sessionId) {
+            const target = fallback.selectedId;
+            queueMicrotask(() => setSelectedId(target));
+          }
+          return fallback.sessions;
+        });
+      }
+    }
+  };
+
   const handleHost = (msg: HostToExt) => {
+    if (!hydratedRef.current && SESSION_SCOPED_TYPES.has(msg.type)) {
+      if (deferredRef.current.length < MAX_DEFERRED_MESSAGES) deferredRef.current.push(msg);
+      return;
+    }
+    if (msg.type === "replay.done") {
+      replayReadyRef.current = true;
+      if (hydratedRef.current && !replayingDeferredRef.current) {
+        tryBindCurrent();
+        const target = autoConnectTarget();
+        if (target) requestConnect(target, "auto");
+      }
+      return;
+    }
     if (msg.type !== "update" && streamBatchRef.current.size) flushStreamBatch();
+    if (msg.type === "sessions.command") {
+      sessionCommandHandlerRef.current(msg);
+      return;
+    }
+    if (msg.type === "permissions.report") {
+      if (!msg.requestId || msg.requestId === permissionsRequestRef.current) {
+        finishPermissionsRequest();
+        setSystemPermissions(msg.report);
+      }
+      return;
+    }
+    if (msg.type === "title.generated") {
+      settleTitleRequest(msg.requestId, msg.title);
+      return;
+    }
+    if (msg.type === "connectors.state") {
+      handleConnectorsState(msg);
+      return;
+    }
+    if (msg.type === "connectors.onboarding") {
+      const onboarding = msg.onboarding;
+      setConnectorsData((current) => (current ? { ...current, onboarding } : current));
+      return;
+    }
+    if (msg.type === "connectors.actionResult") {
+      if (!msg.requestId) return;
+      const pending = connectorRequestsRef.current.get(msg.requestId);
+      if (!pending) return;
+      window.clearTimeout(pending.timer);
+      connectorRequestsRef.current.delete(msg.requestId);
+      if (msg.ok) {
+        pending.resolve(msg.data);
+      } else {
+        const fallbackKey =
+          msg.command === "feishu.createGroup"
+            ? "connectorsGroupCreateFailed"
+            : msg.command === "feishu.dissolve"
+              ? "connectorsDissolveFailed"
+              : msg.command === "feishu.mainPrompt"
+              ? "connectorsMainSendFailed"
+              : msg.command === "save"
+                ? "connectorsSaveFailed"
+                : msg.command === "delete"
+                  ? "connectorsDeleteFailed"
+                  : "connectorsConnectFailed";
+        const error = new Error(connectorErrorText(localeRef.current, msg.error, fallbackKey));
+        if (msg.command === "feishu.mainPrompt") setError(error.message);
+        pending.reject(error);
+      }
+      return;
+    }
+    if (msg.type === "connectors.daemonEvent") {
+      handleConnectorDaemonEvent(msg.event, msg.payload);
+      return;
+    }
+    if (msg.type === "connectors.feishuReplay") {
+      const sessionId = msg.sessionId;
+      const groups = new Map<string, { assistantId?: string; modelId?: string; updates: Array<Record<string, unknown>> }>();
+      let usage: ReturnType<typeof usageFromUpdate>;
+      for (const item of msg.updates) {
+        const key = item.assistantId ?? "";
+        let group = groups.get(key);
+        if (!group) {
+          group = { assistantId: item.assistantId, modelId: item.modelId, updates: [] };
+          groups.set(key, group);
+        }
+        group.updates.push(item.update);
+        const parsed = usageFromUpdate(item.update);
+        if (parsed) usage = parsed;
+      }
+      setSessions((current) => {
+        let list = current;
+        let index = list.findIndex((item) => item.id === sessionId);
+        if (index < 0) {
+          const created =
+            sessionId === "feishu-main"
+              ? buildFeishuMainSession([], undefined)
+              : emptySession({
+                  id: sessionId,
+                  title: sessionId.replace(/^feishu-group-/, ""),
+                  createdAt: new Date().toISOString(),
+                  updatedAt: new Date().toISOString(),
+                });
+          list = [created, ...list];
+          index = 0;
+        }
+        const session = list[index];
+        let messages = session.messages;
+        for (const group of groups.values()) {
+          const assistantId = group.assistantId;
+          if (assistantId) {
+            const before = messages.length;
+            messages = messages.filter((item) => item.id !== assistantId);
+            if (messages.length === before) {
+              const last = messages[messages.length - 1];
+              if (last?.role === "assistant" && last.durationMs == null) messages = messages.slice(0, -1);
+            }
+          } else {
+            const last = messages[messages.length - 1];
+            if (last?.role === "assistant" && last.durationMs == null) messages = messages.slice(0, -1);
+          }
+          const modelId = group.modelId || selectedModelRef.current;
+          const modelName =
+            models.find((entry) => entry.id === modelId)?.name ||
+            (!modelId || modelId === "auto" ? "Auto" : modelId);
+          for (const update of group.updates) {
+            if (usageFromUpdate(update)) continue;
+            messages = applyAcpUpdate(messages, update, { modelId, modelName, assistantId });
+          }
+        }
+        if (!msg.running) {
+          const last = messages[messages.length - 1];
+          if (last?.role === "assistant" && last.durationMs == null) {
+            messages = [
+              ...messages.slice(0, -1),
+              { ...last, durationMs: msg.durationMs ?? 0, content: settleFinishedContent(last.content) },
+            ];
+          }
+        }
+        const updated: Session = { ...session, messages, updatedAt: new Date().toISOString() };
+        list = list.map((item, at) => (at === index ? updated : item));
+        return list;
+      });
+      if (usage) setContextUsage(usage);
+      wroteAtRef.current = Math.max(wroteAtRef.current, Date.now());
+      for (const message of msg.messages ?? []) appendFeishuJournalMessage(sessionId, message);
+      for (const group of groups.values()) {
+        if (!group.assistantId) continue;
+        if (msg.running) feishuStreamingAssistantIdsRef.current.set(group.assistantId, sessionId);
+        else feishuStreamingAssistantIdsRef.current.delete(group.assistantId);
+      }
+      if (msg.running) {
+        if (!runningIdsRef.current.has(sessionId)) {
+          const next = new Set(runningIdsRef.current);
+          next.add(sessionId);
+          syncRunning(next);
+        }
+        if (!turnStartedAt.current.has(sessionId)) {
+          turnStartedAt.current.set(sessionId, msg.startedAt ?? Date.now());
+        }
+      } else {
+        for (const [assistantId, target] of feishuStreamingAssistantIdsRef.current) {
+          if (target === sessionId) feishuStreamingAssistantIdsRef.current.delete(assistantId);
+        }
+        if (runningIdsRef.current.has(sessionId)) {
+          const next = new Set(runningIdsRef.current);
+          next.delete(sessionId);
+          syncRunning(next);
+          turnStartedAt.current.delete(sessionId);
+        }
+      }
+      return;
+    }
     if (msg.type === "skills") {
       setSkills(msg.items);
+      return;
+    }
+    if (msg.type === "automation.state") {
+      settleAutomationRequest(msg.requestId, msg);
+      setAutomation({
+        crons: msg.crons ?? [],
+        quicks: msg.quicks ?? [],
+        hasUnseenRuns: msg.hasUnseenRuns === true,
+      });
+      setAutomationMeta({
+        agents: msg.agents,
+        models: msg.models,
+        currentProviderId: msg.currentProviderId,
+        defaults: msg.defaults,
+        workspace: msg.workspace,
+      });
+      return;
+    }
+    if (msg.type === "automation.models") {
+      settleAutomationRequest(msg.requestId, msg);
+      return;
+    }
+    if (msg.type === "automation.run") {
+      settleAutomationRequest(msg.requestId, msg);
+      return;
+    }
+    if (msg.type === "agent.enableResult") {
+      const settle = agentPendingRef.current.get(msg.requestId);
+      if (settle) {
+        agentPendingRef.current.delete(msg.requestId);
+        settle(msg);
+      }
       return;
     }
     if (msg.type === "agents") {
       setSawAgents(true);
       setAgents(msg.agents);
-      if (!selectedProviderRef.current && msg.agents[0]) {
-        setSelectedProviderId(msg.agents[0].id);
+      agentsRef.current = msg.agents;
+      const selectable = enabledAgents(msg.agents);
+      const current = selectedProviderRef.current;
+      const currentEnabled = Boolean(current) && selectable.some((agent) => agent.id === current);
+      const fallback = pickAgentCandidate(selectable, [current]);
+      if (!currentEnabled && fallback) {
+        if (current && statusRef.current === "ready" && connectedProviderRef.current === current) {
+          if (runningIdsRef.current.size > 0) {
+            setAgentSwitch({ providerId: fallback, running: runningIdsRef.current.size, restoreAgentId: current });
+          } else {
+            requestConnect(fallback);
+          }
+        } else {
+          selectedProviderRef.current = fallback;
+          setSelectedProviderId(fallback);
+        }
       }
       // 扫完了（不管扫没扫到 CLI）：从现在起可以按状态快照自动连。
       hostScannedRef.current = true;
@@ -871,6 +1963,7 @@ export function App() {
       if (msg.providerId) connectedProviderRef.current = msg.providerId;
       // 面板一挂上就把 skill 列表要一份（Host 侧有 5 分钟缓存，不会真去扫）。
       sendRef.current({ type: "skills.refresh" });
+      void connectorCommand("state").catch(() => undefined);
       return;
     }
     if (msg.type === "release") {
@@ -878,21 +1971,36 @@ export function App() {
         version: typeof msg.version === "string" ? msg.version : "",
         latest: typeof msg.latest === "string" ? msg.latest : "",
       };
+      const requestId = typeof msg.requestId === "string" ? msg.requestId : "";
+      const manualMatch = requestId ? manualCheckIdRef.current === requestId : checkPendingRef.current;
+      const settingsMatch = requestId
+        ? settingsCheckRef.current?.requestId === requestId
+        : Boolean(settingsCheckRef.current);
       setRelease(next);
       const newer = isNewer(next.latest, EXTENSION_VERSION) || isNewer(next.latest, next.version);
       // A manual "check for updates" is waiting on exactly this reply.
-      if (checkPendingRef.current) {
+      if (manualMatch) {
         checkPendingRef.current = false;
+        manualCheckIdRef.current = undefined;
         window.clearTimeout(checkWatchdogRef.current);
         if (newer) {
           setCheckState("idle");
-          setUpdateOpen(true);
+          openReleaseDialog(true);
         } else {
           flashCheckState("current");
         }
         return;
       }
-      if (msg.announce && newer) setUpdateOpen(true);
+      // Entering Settings forces a fresh check that bypasses the one-hour throttle.
+      if (settingsMatch) {
+        const pending = settingsCheckRef.current;
+        if (pending) window.clearTimeout(pending.timer);
+        settingsCheckRef.current = undefined;
+        if (newer) openReleaseDialog(true);
+        return;
+      }
+      // Background detection (startup / poll / panel load): throttled to once per hour.
+      if (msg.announce) autoAnnounceRelease(next);
       return;
     }
     if (msg.type === "ui.state") {
@@ -942,6 +2050,8 @@ export function App() {
         // 连接未就绪：在飞的绑定 / 首条消息请求都不会再有回执，清掉防残留错配。
         bindRegistry.current.clear();
         pendingRegen.current.clear();
+        resetPendingTitleJobs();
+        finishPermissionsRequest();
       }
       if (msg.state === "error" || msg.state === "missing") {
         pendingConnectRef.current = "";
@@ -1006,6 +2116,7 @@ export function App() {
       if (regen && ticket.kind === "new") {
         pendingRegen.current.delete(ticket.localId);
         const { skillPrefix, body } = wrapUserPrompt(regen.text, regen.attachments, skillsRef.current);
+        markQuickCommandsUsed(regen.text);
         beginTurn(ticket.localId);
         setError(undefined);
         sendPrompt(
@@ -1016,6 +2127,11 @@ export function App() {
           false,
           skillPrefix,
           regen.attachments,
+          {
+            messageId: regen.messageId,
+            userText: regen.text,
+            userAttachments: regen.attachments,
+          },
         );
       }
       return;
@@ -1134,25 +2250,26 @@ export function App() {
     }
     if (msg.type === "agentOptions") {
       const options = msg.options ?? [];
-      setAgentOptions(options);
       const providerId = selectedProviderRef.current;
-      const remembered = agentOptionByProviderRef.current[providerId] ?? {};
+      const modelId = (typeof msg.modelId === "string" && msg.modelId) || currentOptionModelId();
+      const remembered = optionMemoryFor(agentOptionByModelRef.current, providerId, modelId);
       const applied = appliedAgentOptionRef.current;
-      // 记住的值还没落到会话上（刚连上、刚开会话、或引擎换模型后把档位重置了）：补一次。
-      // applied 保证同一个值只重试一次，不会与服务端来回拉锯；引擎报回同一个值时把它
-      // 撤掉，这样以后再次被重置还能补。
-      for (const option of options) {
-        const value = remembered[option.id];
-        if (!value) continue;
-        if (option.current === value) {
-          applied.delete(`${option.id}=${value}`);
-          continue;
-        }
-        const key = `${option.id}=${value}`;
-        if (applied.has(key)) continue;
-        applied.add(key);
-        const session = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
-        sendRef.current({ type: "agent.setOption", configId: option.id, value, sessionId: session?.acpSessionId });
+      // 记住的值还没落到会话上（刚连上、刚开会话、切模型或引擎把档位重置了）：补一次。
+      // key 带 modelId：某个模型的一次未确认尝试不会拦住别的模型；引擎报回同一个值时会
+      // 撤掉 key，以后再次被重置还能补。
+      const plan = planOptionMemory(options, remembered, applied, (configId, value) =>
+        optionApplyKey(modelId, configId, value),
+      );
+      setAgentOptions(plan.options);
+      const session = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
+      for (const entry of plan.apply) {
+        sendRef.current({
+          type: "agent.setOption",
+          configId: entry.configId,
+          value: entry.value,
+          sessionId: session?.acpSessionId,
+          modelId: modelId || undefined,
+        });
       }
       return;
     }
@@ -1202,6 +2319,27 @@ export function App() {
       pickWaiters.current.delete(msg.requestId);
       if (msg.error) setError(msg.error);
       waiter?.(msg.items ?? []);
+      return;
+    }
+    if (
+      msg.type === "host.unsupported" &&
+      (msg.command === "permissions.status" ||
+        msg.command === "permissions.open" ||
+        msg.requestId === permissionsRequestRef.current)
+    ) {
+      finishPermissionsRequest();
+      setSystemPermissions({
+        platform: "",
+        rows: [],
+        error: t(localeRef.current, "permissionsUnsupported"),
+      });
+      return;
+    }
+    if (
+      msg.type === "host.unsupported" &&
+      (msg.command === "title.generate" || titleRequestsRef.current.has(msg.requestId))
+    ) {
+      settleTitleRequest(msg.requestId);
       return;
     }
     if (msg.type === "host.unsupported") {
@@ -1270,6 +2408,92 @@ export function App() {
       queueStreamUpdate(localId, msg.update);
       return;
     }
+    if (msg.type === "turns.running") {
+      const next = new Set(runningIdsRef.current);
+      let changed = false;
+      for (const acpId of msg.sessionIds) {
+        const localId = localIdForAcp(acpId);
+        if (localId && !next.has(localId)) {
+          next.add(localId);
+          changed = true;
+        }
+      }
+      if (changed) syncRunning(next);
+      return;
+    }
+    if (msg.type === "turn.replay") {
+      const snapshot = msg.snapshot;
+      const fallbackLocal = snapshot?.localSessionId;
+      const localId =
+        localIdForAcp(msg.sessionId) ??
+        (fallbackLocal && sessionsRef.current.some((item) => item.id === fallbackLocal)
+          ? fallbackLocal
+          : undefined);
+      if (!localId) return;
+      if (snapshot) {
+        const existing = sessionsRef.current.find((item) => item.id === localId);
+        if (!existing || existing.archivedAt) return;
+        let target = existing;
+        const bound = [...new Set([existing.acpSessionId, ...Object.values(existing.acpByProvider ?? {})].filter(Boolean) as string[])];
+        if (snapshot.localSessionId === localId && msg.sessionId && !bound.includes(msg.sessionId)) {
+          target = bindAcpSession(existing, selectedProviderRef.current, msg.sessionId);
+        } else if (bound.length > 0 && !bound.includes(msg.sessionId)) {
+          return;
+        }
+        const modelId = snapshot.modelId || selectedModelRef.current;
+        const modelName =
+          models.find((item) => item.id === modelId)?.name ||
+          (!modelId || modelId === "auto" ? "Auto" : modelId);
+        const applied = applyTurnSnapshot(target.messages, msg.updates, snapshot, { modelId, modelName });
+        const updated: Session = {
+          ...target,
+          messages: applied.messages,
+          updatedAt: new Date().toISOString(),
+        };
+        const nextSessions = sessionsRef.current.map((item) => (item.id === localId ? updated : item));
+        sessionsRef.current = nextSessions;
+        setSessions(nextSessions);
+        if (applied.usage) setContextUsage(applied.usage);
+        wroteAtRef.current = Math.max(wroteAtRef.current, Date.now());
+        if (snapshot.running) {
+          if (!runningIdsRef.current.has(localId)) {
+            const next = new Set(runningIdsRef.current);
+            next.add(localId);
+            syncRunning(next);
+          }
+          if (!turnStartedAt.current.has(localId)) {
+            turnStartedAt.current.set(localId, snapshot.startedAt ?? Date.now());
+          }
+        } else if (runningIdsRef.current.has(localId)) {
+          const next = new Set(runningIdsRef.current);
+          next.delete(localId);
+          syncRunning(next);
+          turnStartedAt.current.delete(localId);
+        }
+        for (const item of msg.messages ?? []) handleHostRef.current(item);
+        return;
+      }
+      const modelId = selectedModelRef.current;
+      const modelName =
+        models.find((item) => item.id === modelId)?.name ||
+        (!modelId || modelId === "auto" ? "Auto" : modelId);
+      let usage: ReturnType<typeof usageFromUpdate>;
+      for (const item of msg.updates) {
+        const parsed = usageFromUpdate(item.update);
+        if (parsed) usage = parsed;
+      }
+      updateSessionMessages(localId, (current) => {
+        let next = current;
+        for (const item of msg.updates) {
+          if (usageFromUpdate(item.update)) continue;
+          next = applyAcpUpdate(next, item.update, { modelId, modelName });
+        }
+        return next;
+      });
+      if (usage) setContextUsage(usage);
+      for (const item of msg.messages ?? []) handleHostRef.current(item);
+      return;
+    }
     if (msg.type === "turn.end") {
       const localId = localIdForAcp(msg.sessionId);
       if (!localId) return;
@@ -1295,7 +2519,9 @@ export function App() {
         // 该回合已结束，不会再收到这轮 prompt 的绑定修正回执，清掉悬挂项。
         bindRegistry.current.dropPrompts(localId);
         interruptReplacement.current.delete(localId);
+        const wasRunning = runningIdsRef.current.has(localId);
         finishTurn(localId);
+        if (wasRunning && activeTabRef.current !== "sessions") setSessionsUnseen(true);
         clearSteerAwaiting(localId);
         // 队列优先（队列模式的消息先到先发）；队列为空时再把引导模式下挂着的那条
         // 「等待中」消息作为新一轮发出。
@@ -1419,10 +2645,46 @@ export function App() {
   const handleHostRef = useRef(handleHost);
   handleHostRef.current = handleHost;
 
+  useEffect(() => {
+    if (!hydrated) return;
+    void connectorCommand("state").catch(() => undefined);
+  }, [hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    sendRef.current({
+      type: "connectors.command",
+      command: "clientConfig",
+      payload: {
+        providerId: selectedProviderId,
+        modelId: selectedModelId,
+        optionValues: optionMemoryFor(agentOptionByModel, selectedProviderId, selectedModelId),
+      },
+    });
+  }, [hydrated, selectedProviderId, selectedModelId, agentOptionByModel]);
+
+  useEffect(() => {
+    if (activeTab !== "connectors" && activeTab !== "feishuGroups") return;
+    void connectorCommand("state").catch(() => undefined);
+    if (connectorsDataRef.current?.feishu.enabled) {
+      void connectorCommand("feishu.refreshGroups").catch(() => undefined);
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (connectorsData && activeTab === "feishuGroups" && !feishuGroupsAvailable) {
+      setActiveTab("connectors");
+    }
+  }, [activeTab, connectorsData, feishuGroupsAvailable]);
+
   useEffect(() => () => {
     cancelAnimationFrame(streamBatchFrameRef.current);
     window.clearTimeout(streamBatchTimerRef.current);
     window.clearTimeout(persistTimer.current);
+    for (const timer of titleTimersRef.current.values()) window.clearTimeout(timer);
+    titleTimersRef.current.clear();
+    window.clearTimeout(permissionsWatchdogRef.current);
+    window.clearTimeout(drawerCloseTimerRef.current);
   }, []);
 
   useEffect(() => {
@@ -1443,6 +2705,19 @@ export function App() {
       setHydrated(true);
     });
   }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    const deferred = deferredRef.current;
+    if (deferred.length === 0) return;
+    deferredRef.current = [];
+    replayingDeferredRef.current = true;
+    try {
+      for (const msg of deferred) handleHostRef.current(msg);
+    } finally {
+      replayingDeferredRef.current = false;
+    }
+  }, [hydrated]);
 
   useLayoutEffect(() => {
     applyLocale(locale);
@@ -1489,10 +2764,11 @@ export function App() {
       selectedModelByProvider,
       agentMode,
       agentModeByProvider,
-      agentOptionByProvider,
+      agentOptionByModel,
       selectedProviderId,
       onboardingCompleted,
-      sessionsOpen,
+      activeTab,
+      drawerPinned,
       drawerWidth,
       deletedSessions,
       shareActiveFile,
@@ -1526,10 +2802,11 @@ export function App() {
         selectedModelByProvider,
         agentMode,
         agentModeByProvider,
-        agentOptionByProvider,
+        agentOptionByModel,
         selectedProviderId,
         onboardingCompleted,
-        sessionsOpen,
+        activeTab,
+        drawerPinned,
         sessionDrawerWidth: drawerWidth,
         sessions,
         deletedSessions,
@@ -1567,10 +2844,11 @@ export function App() {
     selectedModelByProvider,
     agentMode,
     agentModeByProvider,
-    agentOptionByProvider,
+    agentOptionByModel,
     selectedProviderId,
     onboardingCompleted,
-    sessionsOpen,
+    activeTab,
+    drawerPinned,
     drawerWidth,
     sessions,
     deletedSessions,
@@ -1736,7 +3014,7 @@ export function App() {
     sendRef.current = send;
     reconnectRef.current = reconnect;
     // UI 每次加载先查一次。有新版本才弹窗；限频或失败时宿主不回这条，界面保持原样。
-    send({ type: "release.check", announce: true });
+    send({ type: "release.check", announce: true, requestId: crypto.randomUUID() });
     return () => {
       sendRef.current = () => undefined;
       reconnectRef.current = () => undefined;
@@ -1747,6 +3025,78 @@ export function App() {
   useEffect(() => {
     if (hydrated) tryBindCurrent();
   }, [hydrated, selectedId]);
+
+  useEffect(() => {
+    if (!hydrated || replayReadyRef.current) return;
+    const timer = window.setTimeout(() => {
+      if (replayReadyRef.current) return;
+      replayReadyRef.current = true;
+      tryBindCurrent();
+      const target = autoConnectTarget();
+      if (target) requestConnect(target, "auto");
+    }, 5_000);
+    return () => window.clearTimeout(timer);
+  }, [hydrated]);
+
+  // 更新弹窗节流：读取上次自动弹窗时间，并处理加载期间挂起的 announce。
+  useEffect(() => {
+    let cancelled = false;
+    const finish = (stored: unknown) => {
+      if (cancelled) return;
+      releasePopupAtRef.current = Math.max(releasePopupAtRef.current, parseReleasePopupAt(stored));
+      releasePopupReadyRef.current = true;
+      const pending = pendingReleaseAnnounceRef.current;
+      pendingReleaseAnnounceRef.current = undefined;
+      if (pending) autoAnnounceRelease(pending);
+    };
+    try {
+      void Promise.resolve(chrome.storage.local.get(RELEASE_POPUP_KEY))
+        .then((raw) => finish((raw as Record<string, unknown> | undefined)?.[RELEASE_POPUP_KEY]))
+        .catch(() => finish(undefined));
+    } catch {
+      finish(undefined);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (settingsCheckRef.current) window.clearTimeout(settingsCheckRef.current.timer);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!hydrated || status !== "ready") return;
+    for (const session of sessions) {
+      if (session.feishuMain) continue;
+      const decision = titleRequestDecision(session, session.messages, {
+        job: titleJobsRef.current.get(session.id),
+        formatText: formatTitleText,
+      });
+      if (!decision.request || !decision.seed) continue;
+      const seed = decision.seed;
+      const requestId = crypto.randomUUID();
+      titleRequestsRef.current.set(requestId, {
+        localId: session.id,
+        contentKey: seed.contentKey,
+        attemptKey: seed.attemptKey,
+      });
+      titleJobsRef.current.set(session.id, {
+        state: "pending",
+        contentKey: seed.contentKey,
+        attemptKey: seed.attemptKey,
+        requestId,
+      });
+      titleTimersRef.current.set(
+        requestId,
+        window.setTimeout(() => settleTitleRequest(requestId), TITLE_REQUEST_TIMEOUT_MS),
+      );
+      sendRef.current({ type: "title.generate", requestId, prompt: buildTitlePrompt(seed) });
+    }
+  }, [hydrated, status, sessions, titleRevision]);
 
   // 切会话（含删除后自动切换、新建、Fork、镜像灌回）：模型选择跟着这条会话走——粒度是
   // 「会话 × Agent」，切回 A 会话时回到 A 当时选的模型，不再沿用最后一次选中的那个。
@@ -1804,6 +3154,9 @@ export function App() {
       return;
     }
     const user = held?.[0] ?? createUserMessage(text, attachments);
+    if (session?.feishuMain && !held?.length) {
+      feishuMainPendingIdsRef.current.add(user.id);
+    }
     if (held?.length) {
       const ids = new Set(heldIds);
       updateSessionMessages(localId, (current) =>
@@ -1811,6 +3164,45 @@ export function App() {
       );
     } else {
       updateSessionMessages(localId, (current) => [...current, user]);
+    }
+    if (session?.feishuMain) {
+      const dropOptimistic = () => {
+        feishuMainPendingIdsRef.current.delete(user.id);
+        updateSessionMessages(localId, (current) => current.filter((item) => item.id !== user.id));
+      };
+      if (!connectorsDataRef.current?.feishu.enabled) {
+        dropOptimistic();
+        setError(t(localeRef.current, "connectorsFeishuUnavailable"));
+        return;
+      }
+      if (statusRef.current === "missing" || statusRef.current === "error") {
+        dropOptimistic();
+        setError(t(localeRef.current, "offlineSend"));
+        return;
+      }
+      const appended = attachments.length
+        ? `\n\n${attachments.map((item) => `- ${item.path} (${item.name})`).join("\n")}`
+        : "";
+      const promptText = `${text}${appended}`.trim();
+      if (!promptText) {
+        dropOptimistic();
+        return;
+      }
+      if (!runningIdsRef.current.has(localId)) beginTurn(localId);
+      setError(undefined);
+      void connectorCommand("feishu.mainPrompt", {
+        text: promptText,
+        messageId: user.id,
+        providerId: selectedProviderRef.current,
+        modelId: selectedModelRef.current,
+        cwd: "",
+      }).catch((err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err);
+        setError(message);
+        dropOptimistic();
+        if (runningIdsRef.current.has(localId)) finishTurn(localId);
+      });
+      return;
     }
     if (statusRef.current !== "ready") {
       setError(t(localeRef.current, "offlineSend"));
@@ -1822,12 +3214,13 @@ export function App() {
       patchSession(session.id, (item) => ({ ...item, pendingForkContext: undefined }));
     }
     const { skillPrefix, body } = wrapUserPrompt(text, attachments, skillsRef.current);
+    markQuickCommandsUsed(text);
     // Steering belongs to the current running turn; do not reset its start time.
     const running = runningIdsRef.current.has(localId);
     if (!running || (!options.steer && !options.interrupt)) beginTurn(localId);
     setError(undefined);
     if (!session?.acpSessionId) {
-      pendingRegen.current.set(localId, { text, attachments, context });
+      pendingRegen.current.set(localId, { text, attachments, context, messageId: user.id });
       if (!bindRegistry.current.hasLocal(localId)) requestSession("new", localId);
       return;
     }
@@ -1863,16 +3256,17 @@ export function App() {
   const sendQueuedNow = (sessionId: string, item: QueuedMessage) => {
     const list = queuesRef.current[sessionId] ?? [];
     const running = runningIdsRef.current.has(sessionId);
+    const session = sessionsRef.current.find((entry) => entry.id === sessionId);
     const steer =
       running &&
       steerAvailable &&
+      !session?.feishuMain &&
       item.attachments.length === 0 &&
       !wrapUserPrompt(item.text, item.attachments, skillsRef.current).skillPrefix;
     setSessionQueue(
       sessionId,
       list.filter((entry) => entry.id !== item.id),
     );
-    const session = sessionsRef.current.find((entry) => entry.id === sessionId);
     sendToSession(sessionId, item.text, item.attachments, {
       steer,
       interrupt: running && !steer && Boolean(session?.acpSessionId),
@@ -2277,23 +3671,29 @@ export function App() {
   const onAgentOption = (configId: string, value: string) => {
     if (!configId || !value) return;
     const providerId = selectedProviderRef.current;
-    appliedAgentOptionRef.current.add(`${configId}=${value}`);
+    const modelId = currentOptionModelId();
+    appliedAgentOptionRef.current.add(optionApplyKey(modelId, configId, value));
     setAgentOptions((options) =>
       options.map((option) => (option.id === configId ? { ...option, current: value } : option)),
     );
     if (providerId) {
-      setAgentOptionByProvider((current) => ({
-        ...current,
-        [providerId]: { ...(current[providerId] ?? {}), [configId]: value },
-      }));
+      setAgentOptionByModel((current) => rememberOption(current, providerId, modelId, configId, value));
     }
     const session = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
-    sendRef.current({ type: "agent.setOption", configId, value, sessionId: session?.acpSessionId });
+    sendRef.current({
+      type: "agent.setOption",
+      configId,
+      value,
+      sessionId: session?.acpSessionId,
+      modelId: modelId || undefined,
+    });
   };
 
   const onModel = (modelId: string) => {
     setSelectedModelId(modelId);
     appliedModelRef.current = modelId;
+    // 切模型后旧模型的未确认值不应影响新模型的重试判断。
+    appliedAgentOptionRef.current.clear();
     const providerId = selectedProviderRef.current;
     if (providerId) {
       setSelectedModelByProvider((current) => ({ ...current, [providerId]: modelId }));
@@ -2311,6 +3711,13 @@ export function App() {
   const onCancel = () => {
     const session = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
     if (!session) return;
+    if (session.feishuMain) {
+      finishTurn(session.id);
+      void connectorCommand("feishu.mainCancel", { sessionId: session.id }).catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : String(err));
+      });
+      return;
+    }
     if (session.acpSessionId) {
       sendRef.current({ type: "cancel", sessionId: session.acpSessionId });
     } else {
@@ -2324,8 +3731,9 @@ export function App() {
   const switchSession = (id: string) => {
     if (id === selectedIdRef.current) return;
     setSelectedId(id);
+    if (!drawerPinnedRef.current) closeSessionDrawer();
     const session = sessionsRef.current.find((item) => item.id === id);
-    if (!session) return;
+    if (!session || session.feishuMain) return;
     if (runningIdsRef.current.has(id)) return;
     const acpId = boundAcpId(session, selectedProviderRef.current);
     if (acpId) {
@@ -2342,8 +3750,23 @@ export function App() {
   };
 
   const renameSession = (id: string, title: string) => {
+    if (sessionsRef.current.find((session) => session.id === id)?.feishuMain) return;
     const next = title.trim();
     const placeholder = isPlaceholderTitle(next);
+    cancelTitleJob(id);
+    if (placeholder) {
+      // Clearing a title back to the default should not immediately regenerate it;
+      // keep it reset until a later exchange creates a new retry key.
+      const current = sessionsRef.current.find((item) => item.id === id);
+      const seed = current ? titleSeed(current.messages, formatTitleText) : undefined;
+      if (seed) {
+        titleJobsRef.current.set(id, {
+          state: "failed",
+          contentKey: seed.contentKey,
+          attemptKey: seed.attemptKey,
+        });
+      }
+    }
     patchSession(id, (session) => ({
       ...session,
       title: placeholder ? "" : next,
@@ -2371,6 +3794,25 @@ export function App() {
 
   const deleteSession = (id: string) => {
     const doomed = sessionsRef.current.find((session) => session.id === id);
+    if (doomed?.feishuMain) return;
+    const binding = connectorsDataRef.current?.feishu.bindings.find((item) => item.sessionId === id);
+    if (binding) {
+      const currentData = connectorsDataRef.current;
+      if (currentData) {
+        const updatedData: ConnectorsData = {
+          ...currentData,
+          feishu: {
+            ...currentData.feishu,
+            bindings: currentData.feishu.bindings.map((item) =>
+              item.chatId === binding.chatId ? detachFeishuBinding(binding) : item,
+            ),
+          },
+        };
+        connectorsDataRef.current = updatedData;
+        setConnectorsData(updatedData);
+      }
+      void connectorCommand("feishu.unbind", { sessionId: id, chatId: binding.chatId }).catch(() => undefined);
+    }
     if (doomed && runningIdsRef.current.has(id)) {
       if (doomed.acpSessionId) sendRef.current({ type: "cancel", sessionId: doomed.acpSessionId });
       finishTurn(id);
@@ -2380,17 +3822,26 @@ export function App() {
     if (editingQueueRef.current?.sessionId === id) editingQueueRef.current = null;
     bindRegistry.current.dropLocal(id);
     pendingRegen.current.delete(id);
+    cancelTitleJob(id);
     // Another window on this workspace may still hold this session in memory. The
     // tombstone is what stops its next mirror from handing the session back.
     setDeletedSessions((current) => ({ ...current, [id]: new Date().toISOString() }));
     const remaining = sessionsRef.current.filter((session) => session.id !== id);
-    if (remaining.length > 0) {
+    const next = remaining.find((session) => !session.feishuMain && !session.archivedAt);
+    if (next) {
+      sessionsRef.current = remaining;
       setSessions(remaining);
-      if (selectedIdRef.current === id) switchSession(remaining[0].id);
+      if (selectedIdRef.current === id) switchSession(next.id);
       return;
     }
     const created = emptySession();
-    setSessions([created]);
+    const nextSessions = [
+      ...remaining.filter((session) => session.feishuMain),
+      created,
+      ...remaining.filter((session) => !session.feishuMain),
+    ];
+    sessionsRef.current = nextSessions;
+    setSessions(nextSessions);
     setSelectedId(created.id);
     if (statusRef.current === "ready") {
       requestSession("new", created.id);
@@ -2399,14 +3850,245 @@ export function App() {
 
   const newSession = () => {
     const created = emptySession();
-    setSessions((current) => [created, ...current]);
+    setSessions((current) => [
+      ...current.filter((session) => session.feishuMain),
+      created,
+      ...current.filter((session) => !session.feishuMain),
+    ]);
     setSelectedId(created.id);
     if (statusRef.current === "ready") {
       requestSession("new", created.id);
     }
   };
 
+  const startConnectorSetup = (
+    view: ConnectorView,
+    displayName: string,
+    options?: ConnectorSetupOptions,
+  ) => {
+    if (statusRef.current !== "ready") {
+      setActiveTab("sessions");
+      setError(t(localeRef.current, "offlineSend"));
+      return;
+    }
+    const locale = localeRef.current;
+    const prompt = connectorSetupPrompt(view.id, displayName, locale, options);
+    const initialMessage = createUserMessage(prompt);
+    const created = emptySession({
+      title: `${t(locale, "connectorsAgentSetupSessionTitle")} · ${displayName}`,
+      messages: [initialMessage],
+    });
+    pendingRegen.current.set(created.id, { text: prompt, attachments: [], messageId: initialMessage.id });
+    setSessions((current) => [
+      ...current.filter((session) => session.feishuMain),
+      created,
+      ...current.filter((session) => !session.feishuMain),
+    ]);
+    setSelectedId(created.id);
+    setError(undefined);
+    setActiveTab("sessions");
+    requestSession("new", created.id);
+  };
+
+  const handleSessionCommand = async (msg: Extract<HostToExt, { type: "sessions.command" }>) => {
+    let replied = false;
+    const reply = (ok: boolean, data?: unknown, error?: string) => {
+      if (replied) return;
+      replied = true;
+      sendRef.current({ type: "sessions.commandResult", id: msg.id, ok, data, error });
+    };
+    if (!hydratedRef.current) {
+      reply(false, undefined, "OpenSider panel is still loading");
+      return;
+    }
+    const action = msg.action;
+    const args = (msg.args ?? {}) as Record<string, unknown>;
+    const argText = (key: string) => (typeof args[key] === "string" ? (args[key] as string).trim() : "");
+    const readBinding = (sessionId: string) => {
+      const binding = connectorsDataRef.current?.feishu.bindings.find((item) => item.sessionId === sessionId);
+      return binding ? { chatId: binding.chatId, name: binding.name } : null;
+    };
+    const metadata = (session: Session) => ({
+      id: session.id,
+      title: session.title.trim() || t(localeRef.current, "untitled"),
+      createdAt: session.createdAt,
+      updatedAt: session.updatedAt,
+      pinnedAt: session.pinnedAt,
+      archivedAt: session.archivedAt,
+      messageCount: session.messages.length,
+      feishu: readBinding(session.id),
+    });
+    try {
+      if (action === "list") {
+        reply(true, {
+          sessions: sessionsRef.current
+            .filter((session) => !session.feishuMain && session.id !== "feishu-main")
+            .map(metadata),
+        });
+        return;
+      }
+      if (action === "get") {
+        const id = argText("id");
+        if (!id) {
+          reply(false, undefined, "session id is required");
+          return;
+        }
+        const session = sessionsRef.current.find((item) => item.id === id);
+        if (!session) {
+          reply(false, undefined, `session not found: ${id}`);
+          return;
+        }
+        if (session.feishuMain || session.id === "feishu-main") {
+          reply(false, undefined, "the Feishu main session is read-only");
+          return;
+        }
+        reply(true, {
+          session: {
+            ...metadata(session),
+            messages: session.archivedAt
+              ? []
+              : session.messages.map((message) => ({
+                  id: message.id,
+                  role: message.role,
+                  text: textOf(message.content).trim(),
+                  createdAt:
+                    message.createdAt instanceof Date ? message.createdAt.toISOString() : String(message.createdAt),
+                })),
+            ...(session.archivedAt ? { messagesUnavailable: true } : {}),
+          },
+        });
+        return;
+      }
+      if (action === "create") {
+        const title = argText("title");
+        const shouldCreateFeishu = args.createFeishuGroup !== false;
+        const created = emptySession({ title, titleManual: Boolean(title) });
+        const current = sessionsRef.current;
+        const next = [
+          ...current.filter((session) => session.feishuMain),
+          created,
+          ...current.filter((session) => !session.feishuMain),
+        ];
+        sessionsRef.current = next;
+        setSessions(next);
+        let feishu: Record<string, unknown> | null = null;
+        if (shouldCreateFeishu) {
+          if (connectorsDataRef.current?.feishu.enabled) {
+            try {
+              const data = (await connectorCommand("feishu.createGroup", {
+                sessionId: created.id,
+                title: title || t(localeRef.current, "untitled"),
+                cwd: "",
+                providerId: selectedProviderRef.current,
+                modelId: selectedModelRef.current,
+                acpSessionId: "",
+                acpSessionProvider: selectedProviderRef.current,
+                origin: "session",
+              })) as { chatId?: string; name?: string; appLink?: string; binding?: FeishuBinding } | undefined;
+              const binding: FeishuBinding | undefined =
+                data?.binding ??
+                (data?.chatId
+                  ? {
+                      chatId: data.chatId,
+                      name: data.name?.trim() || title || t(localeRef.current, "untitled"),
+                      sessionId: created.id,
+                      origin: "session",
+                      canDissolve: true,
+                      respondToAll: false,
+                      respondToOthers: false,
+                      memberCount: 0,
+                      createdAt: Date.now(),
+                    }
+                  : undefined);
+              if (binding) {
+                const currentData = connectorsDataRef.current;
+                if (currentData) {
+                  const nextData: ConnectorsData = {
+                    ...currentData,
+                    feishu: {
+                      ...currentData.feishu,
+                      bindings: [
+                        ...currentData.feishu.bindings.filter((item) => item.chatId !== binding.chatId),
+                        binding,
+                      ],
+                    },
+                  };
+                  connectorsDataRef.current = nextData;
+                  setConnectorsData(nextData);
+                }
+                feishu = { ok: true, chatId: binding.chatId, name: binding.name, appLink: data?.appLink };
+              } else {
+                feishu = { ok: false, error: "Feishu group binding was not returned" };
+              }
+            } catch (err) {
+              feishu = { ok: false, error: err instanceof Error ? err.message : String(err) };
+            }
+          } else {
+            feishu = { ok: false, skipped: true, error: "Feishu connector is not enabled" };
+          }
+        }
+        reply(true, { session: metadata(created), feishu });
+        return;
+      }
+      if (action === "update") {
+        const id = argText("id");
+        const title = argText("title");
+        if (!id) {
+          reply(false, undefined, "session id is required");
+          return;
+        }
+        if (!title) {
+          reply(false, undefined, "title is required");
+          return;
+        }
+        const session = sessionsRef.current.find((item) => item.id === id);
+        if (!session) {
+          reply(false, undefined, `session not found: ${id}`);
+          return;
+        }
+        if (session.feishuMain || session.id === "feishu-main") {
+          reply(false, undefined, "the Feishu main session is read-only");
+          return;
+        }
+        cancelTitleJob(id);
+        const updatedAt = new Date().toISOString();
+        const next = sessionsRef.current.map((item) =>
+          item.id === id ? { ...item, title, titleManual: true, updatedAt } : item,
+        );
+        sessionsRef.current = next;
+        setSessions(next);
+        const updated = next.find((item) => item.id === id);
+        reply(true, { session: updated ? metadata(updated) : { id, title, updatedAt } });
+        return;
+      }
+      if (action === "delete") {
+        const id = argText("id");
+        if (!id) {
+          reply(false, undefined, "session id is required");
+          return;
+        }
+        const session = sessionsRef.current.find((item) => item.id === id);
+        if (!session) {
+          reply(false, undefined, `session not found: ${id}`);
+          return;
+        }
+        if (session.feishuMain || session.id === "feishu-main") {
+          reply(false, undefined, "the Feishu main session is read-only");
+          return;
+        }
+        deleteSession(id);
+        reply(true, { deleted: id });
+        return;
+      }
+      reply(false, undefined, `unknown session action: ${action}`);
+    } catch (err) {
+      reply(false, undefined, err instanceof Error ? err.message : String(err));
+    }
+  };
+  sessionCommandHandlerRef.current = handleSessionCommand;
+
   const pinSession = (id: string) => {
+    if (sessionsRef.current.find((item) => item.id === id)?.feishuMain) return;
     patchSession(id, (session) =>
       session.archivedAt
         ? session
@@ -2433,12 +4115,17 @@ export function App() {
       parentId: source.id,
       forkedFromMessageId: messageId,
       messages: sliced,
-      title: titleFromMessages(sliced),
-      pendingForkContext: atTip ? undefined : buildForkContext(sliced),
+      title: source.title,
+      titleManual: source.titleManual,
+      pendingForkContext: source.feishuMain || !atTip ? buildForkContext(sliced) : undefined,
     });
-    setSessions((current) => [created, ...current]);
+    setSessions((current) => [
+      ...current.filter((session) => session.feishuMain),
+      created,
+      ...current.filter((session) => !session.feishuMain),
+    ]);
     setSelectedId(created.id);
-    setSessionsOpen(true);
+    setActiveTab("sessions");
     if (statusRef.current !== "ready") return;
     if (atTip && source.acpSessionId) {
       requestSession("fork", created.id, source.acpSessionId);
@@ -2450,11 +4137,14 @@ export function App() {
   const startReplayTurn = (source: Session, userIndex: number, user: ChatMessage) => {
     const kept = [...source.messages.slice(0, userIndex), user];
     const prior = source.messages.slice(0, userIndex);
+    const clearsAutomaticTitle = userIndex === 0 && !source.titleManual;
+    if (clearsAutomaticTitle) cancelTitleJob(source.id);
     setReplaySeq((value) => value + 1);
     pendingRegen.current.set(source.id, {
       text: textOf(user.content),
       attachments: user.attachments ?? [],
       context: prior.length > 0 ? buildForkContext(prior) : undefined,
+      messageId: user.id,
     });
     patchSession(source.id, (session) => ({
       ...session,
@@ -2462,7 +4152,7 @@ export function App() {
       pendingForkContext: undefined,
       messages: kept,
       todos: [],
-      title: nextSessionTitle(session, kept),
+      title: clearsAutomaticTitle ? "" : session.title,
       updatedAt: new Date().toISOString(),
     }));
     clearHitl(source.id);
@@ -2476,6 +4166,50 @@ export function App() {
     beginTurn(source.id);
     setError(undefined);
     requestSession("new", source.id);
+  };
+
+  const replayFeishuMainTurn = async (
+    source: Session,
+    userIndex: number,
+    replacement: ChatMessage,
+  ) => {
+    const target = source.messages[userIndex];
+    if (!target) return;
+    const prior = source.messages.slice(0, userIndex);
+    const removedIds = source.messages.slice(userIndex).map((message) => message.id);
+    for (const id of removedIds) {
+      feishuMainRemovedIdsRef.current.add(id);
+      feishuMainPendingIdsRef.current.delete(id);
+    }
+    const clearsAutomaticTitle = userIndex === 0 && !source.titleManual;
+    if (clearsAutomaticTitle) cancelTitleJob(source.id);
+    setReplaySeq((value) => value + 1);
+    finishTurn(source.id);
+    clearHitl(source.id);
+    if (queuesRef.current[source.id]) setSessionQueue(source.id, []);
+    if (editingQueueRef.current?.sessionId === source.id) editingQueueRef.current = null;
+    clearSteerAwaitingRef.current(source.id);
+    pendingRegen.current.delete(source.id);
+    patchSession(source.id, (session) => ({
+      ...session,
+      messages: prior,
+      todos: [],
+      pendingForkContext: undefined,
+      title: clearsAutomaticTitle ? "" : session.title,
+      updatedAt: new Date().toISOString(),
+    }));
+    try {
+      await connectorCommand("feishu.mainRewind", { sessionId: source.id, fromMessageId: target.id });
+    } catch (err) {
+      for (const id of removedIds) feishuMainRemovedIdsRef.current.delete(id);
+      setError(err instanceof Error ? err.message : String(err));
+      void connectorCommand("state").catch(() => undefined);
+      return;
+    }
+    const text = textOf(replacement.content);
+    const attachments = replacement.attachments ?? [];
+    if (!text.trim() && attachments.length === 0) return;
+    sendToSession(source.id, text, attachments);
   };
 
   const regenerateFromMessage = (messageId: string) => {
@@ -2492,6 +4226,10 @@ export function App() {
       }
     }
     if (userIndex < 0) return;
+    if (source.feishuMain) {
+      void replayFeishuMainTurn(source, userIndex, source.messages[userIndex]);
+      return;
+    }
     startReplayTurn(source, userIndex, source.messages[userIndex]);
   };
 
@@ -2502,51 +4240,292 @@ export function App() {
     const userIndex = source.messages.findIndex((message) => message.id === messageId);
     if (userIndex < 0 || source.messages[userIndex]?.role !== "user") return;
     const previous = source.messages[userIndex];
-    startReplayTurn(source, userIndex, {
+    const replacement: ChatMessage = {
       ...previous,
       content: [{ type: "text", text }],
       attachments: attachments.length > 0 ? attachments : undefined,
-    });
+    };
+    if (source.feishuMain) {
+      void replayFeishuMainTurn(source, userIndex, replacement);
+      return;
+    }
+    startReplayTurn(source, userIndex, replacement);
+  };
+
+  const restoreCheckpointFromMessage = (messageId: string) => {
+    const source = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
+    if (!source) return false;
+    const target = checkpointRestoreTarget(source.messages, messageId);
+    if (!target) return false;
+    const { prior } = target;
+    if (source.feishuMain) {
+      const removedIds = source.messages
+        .slice(source.messages.findIndex((message) => message.id === messageId))
+        .map((message) => message.id);
+      for (const id of removedIds) {
+        feishuMainRemovedIdsRef.current.add(id);
+        feishuMainPendingIdsRef.current.delete(id);
+      }
+      finishTurn(source.id);
+      clearHitl(source.id);
+      if (queuesRef.current[source.id]) setSessionQueue(source.id, []);
+      if (editingQueueRef.current?.sessionId === source.id) editingQueueRef.current = null;
+      clearSteerAwaitingRef.current(source.id);
+      pendingRegen.current.delete(source.id);
+      setReplaySeq((value) => value + 1);
+      patchSession(source.id, (session) => ({
+        ...session,
+        messages: prior,
+        todos: [],
+        pendingForkContext: undefined,
+        updatedAt: new Date().toISOString(),
+      }));
+      void connectorCommand("feishu.mainRewind", { sessionId: source.id, fromMessageId: messageId }).catch((err: unknown) => {
+        for (const id of removedIds) feishuMainRemovedIdsRef.current.delete(id);
+        setError(err instanceof Error ? err.message : String(err));
+        void connectorCommand("state").catch(() => undefined);
+      });
+      return true;
+    }
+    const wasRunning = runningIdsRef.current.has(source.id);
+    if (wasRunning) {
+      const acpId = boundAcpId(source, selectedProviderRef.current) ?? source.acpSessionId;
+      if (acpId) sendRef.current({ type: "cancel", sessionId: acpId });
+      finishTurn(source.id);
+    }
+    clearHitl(source.id);
+    if (queuesRef.current[source.id]) setSessionQueue(source.id, []);
+    if (editingQueueRef.current?.sessionId === source.id) editingQueueRef.current = null;
+    bindRegistry.current.dropLocal(source.id);
+    pendingRegen.current.delete(source.id);
+    const clearsAutomaticTitle = prior.length === 0 && !source.titleManual;
+    if (clearsAutomaticTitle) cancelTitleJob(source.id);
+    setReplaySeq((value) => value + 1);
+    patchSession(source.id, (session) => ({
+      ...session,
+      acpSessionId: undefined,
+      acpByProvider: undefined,
+      pendingForkContext: prior.length > 0 ? buildForkContext(prior) : undefined,
+      messages: prior,
+      todos: [],
+      title: prior.length === 0 && !session.titleManual ? "" : session.title,
+      updatedAt: new Date().toISOString(),
+    }));
+    if (statusRef.current === "ready") {
+      appliedModelRef.current = "";
+      requestSession("new", source.id);
+    }
+    return true;
   };
 
   if (!hydrated || !selected) {
-    return <div className="h-full bg-[var(--ink)]" />;
+    return <div className="h-full bg-[var(--surface)]" />;
   }
+  const selectableAgents = enabledAgents(agents);
+  const setupSelectedProviderId = pickAgentCandidate(selectableAgents, [selectedProviderId]);
+
+  const updateAvailable =
+    isNewer(release?.latest, EXTENSION_VERSION) || isNewer(release?.latest, release?.version);
+  const versionInfo = {
+    extension: displayVersion(EXTENSION_VERSION) ?? EXTENSION_VERSION,
+    host: displayVersion(release?.version),
+    latest: displayVersion(release?.latest),
+  };
+  const openExternalUrl = (url: string) => {
+    if (url) openAgentLink(url);
+  };
+
+  const selectedBinding = connectorsData?.feishu.bindings.find((item) => item.sessionId === selected.id);
+  const canPushFeishu =
+    Boolean(connectorsData?.feishu.enabled) &&
+    (selected.feishuMain
+      ? Boolean(connectorsData?.feishu.state?.mainChatId?.trim())
+      : Boolean(selectedBinding));
+
+  const pushMessageToFeishu = async (sessionId: string, markdown: string): Promise<boolean> => {
+    if (!sessionId || !markdown.trim() || !connectorsDataRef.current?.feishu.enabled) return false;
+    try {
+      await connectorCommand("feishu.pushMessage", { sessionId, markdown });
+      return true;
+    } catch (err) {
+      const prefix = t(localeRef.current, "feishuPushFailed");
+      const detail = err instanceof Error ? err.message.trim() : "";
+      setNotice(detail ? `${prefix}: ${detail}` : prefix);
+      return false;
+    }
+  };
+
+  const markFeishuCreating = (sessionId: string, busy: boolean) => {
+    const next = new Set(feishuCreatingRef.current);
+    if (busy) next.add(sessionId);
+    else next.delete(sessionId);
+    feishuCreatingRef.current = next;
+    setFeishuCreatingIds(next);
+  };
+
+  const handleFeishuChat = async (sessionId: string) => {
+    const connectors = connectorsDataRef.current;
+    const session = sessionsRef.current.find((item) => item.id === sessionId);
+    if (!session || !connectors?.feishu.enabled) return;
+    if (session.feishuMain) {
+      const mainChatId = connectors.feishu.state?.mainChatId?.trim();
+      if (!mainChatId) {
+        setError(t(localeRef.current, "connectorsFeishuUnavailable"));
+        return;
+      }
+      openExternalUrl(
+        `https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(mainChatId)}`,
+      );
+      return;
+    }
+    if (feishuCreatingRef.current.has(sessionId)) return;
+    const binding = connectors.feishu.bindings.find((item) => item.sessionId === sessionId);
+    const groupName = session.title.trim() || t(localeRef.current, "untitled");
+    const providerId = selectedProviderRef.current;
+    const modelId = selectedModelRef.current;
+    const acpSessionId = session.acpSessionId;
+    markFeishuCreating(sessionId, true);
+    setError(undefined);
+    try {
+      const data = (await connectorCommand("feishu.createGroup", {
+        sessionId,
+        title: groupName,
+        cwd: "",
+        providerId,
+        modelId,
+        acpSessionId,
+        acpSessionProvider: providerId,
+        origin: "session",
+      })) as { appLink?: string; chatId?: string } | undefined;
+      const url =
+        data?.appLink ||
+        (data?.chatId
+          ? `https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(data.chatId)}`
+          : binding
+            ? `https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(binding.chatId)}`
+            : "");
+      if (url) {
+        openExternalUrl(url);
+      } else {
+        setError(t(localeRef.current, "connectorsGroupCreateFailed"));
+      }
+    } catch (err) {
+      if (binding) {
+        openExternalUrl(
+          `https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(binding.chatId)}`,
+        );
+      } else {
+        setError(err instanceof Error ? err.message : t(localeRef.current, "connectorsGroupCreateFailed"));
+      }
+    } finally {
+      markFeishuCreating(sessionId, false);
+    }
+  };
+
+  const scanning = !sawAgents && status !== "idle" && status !== "ready" && status !== "connecting";
+  const automationHistoryJob = automationHistoryId
+    ? automation.crons.find((entry) => entry.id === automationHistoryId)
+    : undefined;
+  const automationHistoryHeader = automationHistoryJob
+    ? {
+        title: `${automationText(locale).cronsTitle}${locale === "zh" ? "：" : ": "}${automationHistoryJob.name}`,
+        backLabel: automationText(locale).back,
+        onBack: () => setAutomationHistoryId(null),
+      }
+    : undefined;
+
+  const retryAgents = () => {
+    setSawAgents(false);
+    setAgents([]);
+    sendRef.current({ type: "agents.detect" });
+    reconnectRef.current();
+  };
+
+  const retryConnection = () => {
+    bindRegistry.current.clear();
+    pendingRegen.current.clear();
+    pendingConnectRef.current = "";
+    connectedProviderRef.current = "";
+    setStatus("starting");
+    setSawAgents(false);
+    setAgents([]);
+    setError(t(locale, "reconnecting"));
+    reconnectRef.current();
+  };
+
+  const toggleDrawerMode = () => {
+    if (drawerPinned) {
+      setDrawerPinned(false);
+      return;
+    }
+    setDrawerPinned(true);
+    closeSessionDrawer();
+  };
 
   return (
     <div className="flex h-full min-h-0">
-      <div ref={mainColumnRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <Header
           locale={locale}
+          tab={activeTab}
           status={status}
           error={error}
           progress={progress}
-          sessionTitle={selected.title}
-          sessionsOpen={sessionsOpen}
-          updateAvailable={
-            isNewer(release?.latest, EXTENSION_VERSION) || isNewer(release?.latest, release?.version)
+          sessionTitle={selected.feishuMain ? t(locale, "feishuMainTitle") : selected.title}
+          count={
+            activeTab === "crons"
+              ? automation.crons.length
+              : activeTab === "quicks"
+                ? automation.quicks.length
+                : activeTab === "agent"
+                  ? agents.length
+                  : activeTab === "connectors"
+                    ? (connectorsData?.views.length ?? 0)
+                    : activeTab === "feishuGroups"
+                      ? (connectorsData?.feishu.bindings.length ?? 0)
+                      : undefined
           }
-          onShowUpdate={() => setUpdateOpen(true)}
-          onToggleSessions={() => setSessionsOpen((open) => !open)}
-          onRetry={() => {
-            bindRegistry.current.clear();
-            pendingRegen.current.clear();
-            pendingConnectRef.current = "";
-            connectedProviderRef.current = "";
-            setStatus("starting");
-            setSawAgents(false);
-            setAgents([]);
-            setError(t(locale, "reconnecting"));
-            reconnectRef.current();
-          }}
+          drawerPinned={drawerPinned}
+          detailHeader={automationHistoryHeader}
+          onRetry={retryConnection}
+          onToggleDrawerMode={activeTab === "sessions" ? toggleDrawerMode : undefined}
         />
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <div className="min-h-0 flex-1">
+        <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          {activeTab === "sessions" ? (
+            <SessionDrawer
+              variant={drawerPinned ? "sidebar" : "overlay"}
+              open={drawerPinned || drawerOverlayOpen}
+              locale={locale}
+              width={drawerWidth}
+              sessions={sessions}
+              selectedId={selected.id}
+              runningIds={runningIds}
+              onWidth={resizeSessionDrawer}
+              onSelect={switchSession}
+              onRename={renameSession}
+              onDelete={deleteSession}
+              onPin={pinSession}
+              onRestore={restoreArchivedSession}
+              onNewSession={newSession}
+              onClose={drawerPinned ? undefined : closeSessionDrawer}
+              onHoverEnter={drawerPinned ? undefined : openSessionDrawer}
+              onHoverLeave={drawerPinned ? undefined : closeSessionDrawerSoon}
+            />
+          ) : null}
+          <div
+            className="cs-main-pane flex min-h-0 min-w-0 flex-1 flex-col"
+            data-drawer-pinned={activeTab === "sessions" && drawerPinned ? "true" : undefined}
+          >
+          <div
+            ref={mainColumnRef}
+            className={`${activeTab === "sessions" ? "flex flex-col" : "hidden"} min-h-0 min-w-0 flex-1`}
+          >
+            <div className="min-h-0 flex-1">
             {status === "missing" || !onboardingCompleted ? (
               <AgentSetup
                 locale={locale}
-                agents={agents}
-                selectedId={selectedProviderId}
+                agents={selectableAgents}
+                selectedId={setupSelectedProviderId}
                 connecting={status === "connecting"}
                 scanning={!sawAgents && status !== "idle" && status !== "ready" && status !== "connecting"}
                 progress={progress}
@@ -2576,7 +4555,7 @@ export function App() {
               models={models}
               modelId={selectedModelId}
               showModelPicker={status === "ready" && models.length > 0}
-              agents={agents}
+              agents={selectableAgents}
               selectedProviderId={selectedProviderId}
               onSelectAgent={pickAgent}
               connecting={status === "connecting"}
@@ -2587,6 +4566,21 @@ export function App() {
               onCancel={onCancel}
               onFork={forkFromMessage}
               onRegenerate={regenerateFromMessage}
+              onRestoreCheckpoint={restoreCheckpointFromMessage}
+              canPushFeishu={canPushFeishu}
+              feishuChat={
+                activeTab === "sessions" && connectorsData?.feishu.enabled
+                  ? {
+                      label: t(locale, "connectorsOpenInFeishu"),
+                      active: selected.feishuMain
+                        ? Boolean(connectorsData?.feishu.state?.mainChatId)
+                        : Boolean(selectedBinding),
+                      busy: feishuCreatingIds.has(selected.id),
+                      onChat: () => void handleFeishuChat(selectedIdRef.current),
+                    }
+                  : undefined
+              }
+              onPushFeishu={(_messageId, markdown) => pushMessageToFeishu(selectedIdRef.current, markdown)}
               onPickAttachments={onPickAttachments}
               onPasteImages={onPasteImages}
               onUploadFiles={onUploadFiles}
@@ -2604,6 +4598,7 @@ export function App() {
               flatActions={actionFlat}
               skills={skills}
               onRefreshSkills={() => sendRef.current({ type: "skills.refresh" })}
+              quickCommands={automation.quicks}
               onAgentMode={(mode) => {
                 setAgentMode(mode);
                 sendRef.current({ type: "agent.setPolicy", policy: mode });
@@ -2634,7 +4629,7 @@ export function App() {
               notice={notice}
               onDismissNotice={() => setNotice(undefined)}
               queue={queues[selected.id] ?? []}
-              steerAvailable={steerAvailable}
+              steerAvailable={steerAvailable && !selected.feishuMain}
               onSteer={onSteer}
               onDeletePending={onDeletePending}
               onEnqueue={onEnqueue}
@@ -2700,46 +4695,129 @@ export function App() {
               }
             />
             )}
+            </div>
           </div>
+          {activeTab === "crons" ? (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              {automationHistoryJob ? (
+                <CronHistoryPage
+                  key={automationHistoryJob.id}
+                  locale={locale}
+                  job={automationHistoryJob}
+                  request={requestAutomation}
+                />
+              ) : (
+                <CronListPage
+                  locale={locale}
+                  crons={automation.crons}
+                  hostReady={status === "ready" || status === "idle"}
+                  request={requestAutomation}
+                  onNew={() => setAutomationDialog({ kind: "cron" })}
+                  onEdit={(id) => setAutomationDialog({ kind: "cron", id })}
+                  onOpen={(id) => setAutomationHistoryId(id)}
+                />
+              )}
+            </div>
+          ) : null}
+          {activeTab === "quicks" ? (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <QuickListPage
+                locale={locale}
+                quicks={automation.quicks}
+                hostReady={status === "ready" || status === "idle"}
+                request={requestAutomation}
+                onNew={() => setAutomationDialog({ kind: "quick" })}
+                onOpen={(id) => setAutomationDialog({ kind: "quick", id })}
+              />
+            </div>
+          ) : null}
+          {activeTab === "connectors" ? (
+            <ConnectorsPage
+              locale={locale}
+              data={connectorsData}
+              hostReady={status === "ready" || status === "idle" || status === "starting"}
+              onCommand={connectorCommand}
+              onOpenUrl={openExternalUrl}
+              onAgentSetup={startConnectorSetup}
+            />
+          ) : null}
+          {activeTab === "feishuGroups" && feishuGroupsAvailable ? (
+            <FeishuGroupsPage
+              locale={locale}
+              data={connectorsData}
+              hostReady={status === "ready" || status === "idle" || status === "starting"}
+              onCommand={connectorCommand}
+              onOpenUrl={openExternalUrl}
+            />
+          ) : null}
+          {activeTab === "agent" ? (
+            <AgentPage
+              locale={locale}
+              status={status}
+              agents={agents}
+              selectedId={selectedProviderId}
+              progress={progress}
+              error={error}
+              scanning={scanning}
+              onToggleAgent={toggleAgentEnabled}
+              onCancel={cancelConnect}
+              onRetry={retryAgents}
+            />
+          ) : null}
+          {activeTab === "settings" ? (
+            <SettingsPage
+              locale={locale}
+              theme={theme}
+              onTheme={(next) => {
+                applyThemePreference(next);
+                setTheme(next);
+              }}
+              onLocale={(next) => {
+                writeCachedLocale(next);
+                applyLocale(next);
+                setLocale(next);
+              }}
+              versions={versionInfo}
+              checkState={checkState}
+              onCheckUpdate={runCheckUpdate}
+              onShowUninstall={() => setUninstallOpen(true)}
+              systemPermissions={systemPermissions}
+              permissionsLoading={permissionsLoading}
+              permissionsConnecting={status === "starting" || status === "connecting"}
+              onRefreshPermissions={refreshSystemPermissions}
+              onOpenPermissions={openSystemPermissions}
+            />
+          ) : null}
+          </div>
+          {activeTab === "sessions" && !drawerPinned && !drawerOverlayOpen ? (
+            <button
+              type="button"
+              aria-label={t(locale, "expandSessions")}
+              title={t(locale, "expandSessions")}
+              onPointerEnter={openSessionDrawer}
+              onFocus={openSessionDrawer}
+              className="group absolute left-0 top-1/2 z-20 flex h-16 w-4 -translate-y-1/2 items-center justify-center rounded-r-md border border-l-0 border-[var(--line)] bg-[var(--panel)] text-[var(--muted)] shadow-sm transition-colors hover:border-[color-mix(in_oklab,var(--brass)_45%,var(--line))] hover:text-[var(--brass)] focus:outline-none focus-visible:border-[var(--brass)] focus-visible:text-[var(--brass)]"
+            >
+              <ChevronRight size={12} />
+            </button>
+          ) : null}
         </div>
       </div>
-      {sessionsOpen ? (
-        <SessionDrawer
-          locale={locale}
-          theme={theme}
-          width={drawerWidth}
-          sessions={sessions}
-          selectedId={selected.id}
-          runningIds={runningIds}
-          onWidth={(next) => setDrawerWidth(clampSessionDrawerWidth(next))}
-          onSelect={switchSession}
-          onRename={renameSession}
-          onDelete={deleteSession}
-          onPin={pinSession}
-          onRestore={restoreArchivedSession}
-          onNewSession={newSession}
-          onClose={() => setSessionsOpen(false)}
-          onLocale={(next) => {
-            // Only an explicit pick writes the cache, so the default stays on VS Code's
-            // display language until then.
-            writeCachedLocale(next);
-            applyLocale(next);
-            setLocale(next);
-          }}
-          onTheme={(next) => {
-            applyThemePreference(next);
-            setTheme(next);
-          }}
-          versions={{
-            extension: displayVersion(EXTENSION_VERSION) ?? EXTENSION_VERSION,
-            host: displayVersion(release?.version),
-            latest: displayVersion(release?.latest),
-          }}
-          checkState={checkState}
-          onCheckUpdate={runCheckUpdate}
-          onShowUninstall={() => setUninstallOpen(true)}
-        />
-      ) : null}
+      <NavRail
+        locale={locale}
+        activeTab={activeTab}
+        updateAvailable={updateAvailable}
+        cronsUnseen={automation.hasUnseenRuns}
+        sessionsUnseen={sessionsUnseen}
+        detached={panelDetached}
+        onToggleDetached={togglePanelWindow}
+        showFeishuGroups={feishuGroupsAvailable}
+        onSelect={(next) => {
+          if (next === "settings" && activeTab === "settings") requestSettingsReleaseCheck();
+          if (next !== "crons" || activeTab === "crons") setAutomationHistoryId(null);
+          setActiveTab(next);
+        }}
+      />
       {agentSwitch ? (
         <ConfirmDialog
           locale={locale}
@@ -2750,7 +4828,7 @@ export function App() {
           ).replace("{n}", String(agentSwitch.running))}
           cancelLabel={t(locale, "switchAgentCancel")}
           confirmLabel={t(locale, "switchAgentConfirm")}
-          onCancel={() => setAgentSwitch(undefined)}
+          onCancel={cancelAgentSwitch}
           onConfirm={confirmAgentSwitch}
         />
       ) : null}
@@ -2762,12 +4840,31 @@ export function App() {
             host: displayVersion(release?.version),
             latest: displayVersion(release?.latest),
           }}
-          onClose={() => setUpdateOpen(false)}
+          onClose={() => {
+            updateOpenRef.current = false;
+            setUpdateOpen(false);
+          }}
         />
       ) : null}
       {uninstallOpen ? (
         <UninstallDialog locale={locale} onClose={() => setUninstallOpen(false)} />
       ) : null}
+      <AutomationModal
+        locale={locale}
+        automation={automation}
+        meta={{
+          ...automationMeta,
+          agents: selectableAgents,
+          modelByProvider: selectedModelByProvider,
+          recent: {
+            providerId: selectedProviderId,
+            modelId: selectedModelId || (selectedProviderId ? selectedModelByProvider[selectedProviderId] || "" : ""),
+          },
+        }}
+        dialog={automationDialog}
+        onClose={() => setAutomationDialog(null)}
+        request={requestAutomation}
+      />
     </div>
   );
 }

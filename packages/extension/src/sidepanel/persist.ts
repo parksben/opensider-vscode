@@ -1,12 +1,16 @@
 import type { AttachmentItem, SkillItem } from "@shared";
 import type { ChatMessage, ChatPart, TodoItem } from "./chat-types";
+import { buildForkContext as buildForkContextFrom, textOf } from "./fork-context";
 import { detectBrowserLocale, readCachedLocale, type Locale } from "./i18n";
 import { displayMentionText, leadingSkillNames, stripLeadingSkills, wrapUserMentions } from "./mentions";
 import type { QueuedMessage } from "./queued-message";
 import { isBenignStreamCloseText, stripBenignStreamClose } from "./stream-close";
 import { stampToolParts } from "./tool-label";
 import { detectBrowserTheme, isThemePreference, readCachedTheme, type ThemePreference } from "./theme";
+import { normalizeOptionMemory, type AgentOptionMemory } from "./agent-option-memory";
+import { isPlaceholderTitle } from "./title";
 import { readStateCache, writeStateCache } from "./state-cache";
+import { omitFeishuGroupWelcome } from "./feishu-welcome";
 
 /** The pre-split cache key. Every window of the extension shared this one entry. */
 export const LEGACY_STATE_KEY = "opensider-vscode/state";
@@ -44,6 +48,7 @@ export type StoredMessage = {
   content: ChatPart[];
   createdAt: string;
   attachments?: ChatMessage["attachments"];
+  sender?: string;
   modelId?: string;
   modelName?: string;
   durationMs?: number;
@@ -52,6 +57,8 @@ export type StoredMessage = {
 
 export type Session = {
   id: string;
+  /** Virtual top session backed by the Feishu connector daemon. */
+  feishuMain?: boolean;
   acpSessionId?: string;
   acpByProvider?: Record<string, string>;
   /** 这条会话在每个 Agent 下选的模型（会话 × Agent 粒度，见「模型选择」）。 */
@@ -139,6 +146,20 @@ export function autoQuestionAnswers(
   });
 }
 
+export type MainTab = "sessions" | "crons" | "quicks" | "agent" | "connectors" | "feishuGroups" | "settings";
+
+export function isMainTab(value: unknown): value is MainTab {
+  return (
+    value === "sessions" ||
+    value === "crons" ||
+    value === "quicks" ||
+    value === "agent" ||
+    value === "connectors" ||
+    value === "feishuGroups" ||
+    value === "settings"
+  );
+}
+
 export type PersistedState = {
   version: 1;
   savedAt?: string;
@@ -150,10 +171,15 @@ export type PersistedState = {
   agentMode?: AgentMode;
   /** 用户显式选过的 Agent 模式，按 provider 分开记：模式集合是每家自己的。 */
   agentModeByProvider?: Record<string, string>;
-  /** 用户显式选过的会话配置项值（推理档位、模型开关…），按 provider → configId 分开记。 */
+  /** 旧版按 provider → configId 记的配置项值；读取时迁移到当前选中模型下。 */
   agentOptionByProvider?: Record<string, Record<string, string>>;
+  /** 用户显式选过的会话配置项值，按 provider → model → configId 记（不同模型互不影响）。 */
+  agentOptionByModel?: AgentOptionMemory;
   selectedProviderId?: string;
   onboardingCompleted?: boolean;
+  activeTab?: MainTab;
+  drawerPinned?: boolean;
+  /** @deprecated Legacy drawer open state; migrated to pinned when drawerPinned is absent. */
   sessionsOpen?: boolean;
   sessionDrawerWidth?: number;
   /** Unsent messages per local session id. Absent on states written before queues persisted. */
@@ -231,7 +257,7 @@ const FORK_WRAP_PREFIX = /^\[Forked thread context[^\]]*\]\s*(?:\n\n)?/;
  * Ambient lines the host prepends. They are environment, never something the user
  * typed, and either may lead (window, then file) or sit under a fork wrapper.
  */
-const ENV_LINE_PREFIX = /^\[(?:Current window|Current file)\] [^\n]*(?:\n\n)?/;
+const ENV_LINE_PREFIX = /^\[(?:Current window|Current file|System permissions)\] [^\n]*(?:\n\n)?/;
 
 export function stripEnvPrompt(text: string): string {
   let next = text;
@@ -340,7 +366,7 @@ export function restoreSessionBody(session: Session, body: ArchivedSessionBody):
 
 export function hydrateSession(session: PersistedState["sessions"][number]): Session {
   const messages = repairCollapsedMessages(
-    session.messages.map((message) => {
+    omitFeishuGroupWelcome(session.messages).map((message) => {
       const next = {
         ...message,
         createdAt: new Date(message.createdAt),
@@ -351,10 +377,11 @@ export function hydrateSession(session: PersistedState["sessions"][number]): Ses
       return settled === next.content ? next : { ...next, content: settled };
     }),
   );
-  const title = nextSessionTitle(session, messages);
+  const strippedTitle = stripEnvPrompt(typeof session.title === "string" ? session.title : "");
+  const title = isPlaceholderTitle(strippedTitle) ? "" : strippedTitle;
   return {
     ...session,
-    title: stripEnvPrompt(title) || title,
+    title,
     messages,
     todos: session.todos ?? [],
   };
@@ -373,66 +400,11 @@ export function emptySession(partial?: Partial<Session>): Session {
   };
 }
 
-export function isPlaceholderTitle(title: string | undefined): boolean {
-  const value = title?.trim() ?? "";
-  if (!value) return true;
-  return /^(new chat|新会话)$/i.test(value);
-}
-
-export function nextSessionTitle(
-  session: Pick<Session, "title" | "titleManual">,
-  messages: ChatMessage[],
-): string {
-  if (session.titleManual && !isPlaceholderTitle(session.title)) return session.title;
-  return titleFromMessages(messages) || (isPlaceholderTitle(session.title) ? "" : session.title);
-}
-
-export function titleFromMessages(messages: ChatMessage[]): string {
-  const first = messages.find((message) => message.role === "user" && !message.pending);
-  const text = stripEnvPrompt(
-    first?.content
-      .filter((part) => part.type === "text")
-      .map((part) => part.text)
-      .join("")
-      .trim() ?? "",
-  );
-  const source = displayMentionText(text) || first?.attachments?.[0]?.name || "";
-  return summarizeTitle(source);
-}
-
-function summarizeTitle(raw: string): string {
-  const line =
-    raw
-      .replace(/\r\n/g, "\n")
-      .split("\n")
-      .map((part) => part.trim())
-      .find(Boolean) ?? "";
-  const cleaned = line.replace(/^#{1,6}\s+/, "").replace(/\s+/g, " ").trim();
-  return cleaned;
-}
-
-export function textOf(content: ChatPart[]): string {
-  return content
-    .filter((part) => part.type === "text")
-    .map((part) => part.text)
-    .join("");
-}
+export { isPlaceholderTitle };
+export { textOf } from "./fork-context";
 
 export function buildForkContext(messages: ChatMessage[]): string {
-  const body = messages
-    // 还没发出去的引导消息不属于历史，不能被带进 fork 的前文。
-    .filter((message) => !message.pending)
-    .map((message) => {
-      const text = displayMentionText(textOf(message.content)).trim();
-      const tools = message.content
-        .filter((part) => part.type === "tool-call")
-        .map((part) => `[${part.toolName} ${part.status ?? ""}]`)
-        .join(" ");
-      const line = [text, tools].filter(Boolean).join(" ");
-      return `${message.role === "user" ? "User" : "Assistant"}: ${line}`;
-    })
-    .join("\n\n");
-  return body.length > 12_000 ? `${body.slice(0, 12_000)}…` : body;
+  return buildForkContextFrom(messages, displayMentionText);
 }
 
 export function wrapForkContext(context: string): string {
@@ -448,10 +420,11 @@ export type LoadedState = {
   selectedModelByProvider: Record<string, string>;
   agentMode: AgentMode;
   agentModeByProvider: Record<string, string>;
-  agentOptionByProvider: Record<string, Record<string, string>>;
+  agentOptionByModel: AgentOptionMemory;
   selectedProviderId: string;
   onboardingCompleted: boolean;
-  sessionsOpen: boolean;
+  activeTab: MainTab;
+  drawerPinned: boolean;
   sessionDrawerWidth: number;
   sessions: Session[];
   deletedSessions: Record<string, string>;
@@ -480,10 +453,11 @@ function emptyLoaded(savedAt?: string): LoadedState {
     selectedModelByProvider: {},
     agentMode: "ask",
     agentModeByProvider: {},
-    agentOptionByProvider: {},
+    agentOptionByModel: {},
     selectedProviderId: "",
     onboardingCompleted: false,
-    sessionsOpen: false,
+    activeTab: "sessions",
+    drawerPinned: false,
     sessionDrawerWidth: SESSION_DRAWER_DEFAULT,
     sessions: [],
     deletedSessions: {},
@@ -540,7 +514,11 @@ export function fromPersisted(data: PersistedState | undefined | null): LoadedSt
     : (sessions[0]?.id ?? "");
   const selectedModelByProvider = data.selectedModelByProvider ?? {};
   const agentModeByProvider = data.agentModeByProvider ?? {};
-  const agentOptionByProvider = data.agentOptionByProvider ?? {};
+  const agentOptionByModel = normalizeOptionMemory({
+    byModel: data.agentOptionByModel,
+    legacyByProvider: data.agentOptionByProvider,
+    selectedModelByProvider,
+  });
   const selectedModelId =
     (selectedProviderId && selectedModelByProvider[selectedProviderId]) || data.selectedModelId || "";
   return {
@@ -552,10 +530,11 @@ export function fromPersisted(data: PersistedState | undefined | null): LoadedSt
     selectedModelByProvider,
     agentMode: isAgentMode(data.agentMode) ? data.agentMode : "ask",
     agentModeByProvider,
-    agentOptionByProvider,
+    agentOptionByModel,
     selectedProviderId,
     onboardingCompleted,
-    sessionsOpen: data.sessionsOpen === true,
+    activeTab: isMainTab(data.activeTab) ? data.activeTab : "sessions",
+    drawerPinned: data.drawerPinned !== undefined ? data.drawerPinned === true : data.sessionsOpen === true,
     sessionDrawerWidth: clampSessionDrawerWidth(data.sessionDrawerWidth ?? SESSION_DRAWER_DEFAULT),
     sessions,
     deletedSessions: data.deletedSessions ?? {},
@@ -581,10 +560,11 @@ export function toPersistedState(state: {
   selectedModelByProvider: Record<string, string>;
   agentMode: AgentMode;
   agentModeByProvider: Record<string, string>;
-  agentOptionByProvider: Record<string, Record<string, string>>;
+  agentOptionByModel: AgentOptionMemory;
   selectedProviderId: string;
   onboardingCompleted: boolean;
-  sessionsOpen: boolean;
+  activeTab: MainTab;
+  drawerPinned: boolean;
   sessionDrawerWidth: number;
   sessions: Session[];
   deletedSessions: Record<string, string>;
@@ -601,10 +581,11 @@ export function toPersistedState(state: {
     selectedModelByProvider: state.selectedModelByProvider,
     agentMode: state.agentMode,
     agentModeByProvider: Object.keys(state.agentModeByProvider).length ? state.agentModeByProvider : undefined,
-    agentOptionByProvider: Object.keys(state.agentOptionByProvider).length ? state.agentOptionByProvider : undefined,
+    agentOptionByModel: Object.keys(state.agentOptionByModel).length ? state.agentOptionByModel : undefined,
     selectedProviderId: state.selectedProviderId || undefined,
     onboardingCompleted: state.onboardingCompleted || undefined,
-    sessionsOpen: state.sessionsOpen,
+    activeTab: state.activeTab,
+    drawerPinned: state.drawerPinned,
     sessionDrawerWidth: clampSessionDrawerWidth(state.sessionDrawerWidth),
     ...(Object.keys(state.queues).length ? { queues: state.queues } : {}),
     sessions: state.sessions.map(serializeSession),

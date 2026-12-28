@@ -1,0 +1,1079 @@
+package connectors
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"opensidervscode/internal/log"
+	"opensidervscode/internal/paths"
+)
+
+var errDaemonAlreadyRunning = errors.New("connector daemon already running")
+
+type chatTask struct {
+	Kind             string // main | group
+	ChatID           string
+	ReplyChatID      string
+	UserID           string
+	SessionID        string
+	ChatName         string
+	MessageID        string
+	ReplyToMessage   bool
+	UserText         string
+	PromptText       string
+	AlreadyJournaled bool
+	Attachments      []JournalAttachment
+	Media            []mediaRef
+	SenderID         string
+	SenderName       string
+	Profile          string
+	ProviderID       string
+	ModelID          string
+	Cwd              string
+	ReactionID       string
+	reactionDone     chan struct{}
+	UseReaction      bool
+	Allowed          map[string]bool
+	Origin           string
+}
+
+type chatQueue struct {
+	mu      sync.Mutex
+	running bool
+	items   []*chatTask
+}
+
+type activeChatTask struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+	silent bool
+}
+
+type Daemon struct {
+	store  *Store
+	server *IPCServer
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	mu             sync.Mutex
+	profile        string
+	feishuEnabled  bool
+	consumerCancel context.CancelFunc
+	ready          map[string]bool
+	statusErr      string
+	bot            BotIdentity
+	startedAt      time.Time
+
+	groupMu  sync.Mutex
+	queuesMu sync.Mutex
+	queues   map[string]*chatQueue
+
+	mainMu   sync.Mutex
+	activeMu sync.Mutex
+	active   map[string]*activeChatTask
+
+	pendingMu        sync.Mutex
+	pending          map[string]*pendingInteraction
+	pendingByMessage map[string]string
+
+	lockRelease    func()
+	groupPollEvery time.Duration
+}
+
+func NewDaemon() *Daemon {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Daemon{
+		store:            NewStore(),
+		ctx:              ctx,
+		cancel:           cancel,
+		ready:            map[string]bool{},
+		queues:           map[string]*chatQueue{},
+		active:           map[string]*activeChatTask{},
+		pending:          map[string]*pendingInteraction{},
+		pendingByMessage: map[string]string{},
+		startedAt:        time.Now(),
+		groupPollEvery:   30 * time.Second,
+	}
+}
+
+func RunDaemon() int {
+	release, err := acquireDaemonLock()
+	if err != nil {
+		if errors.Is(err, errDaemonAlreadyRunning) {
+			return 0
+		}
+		fmt.Fprintln(os.Stderr, "connectors daemon:", err)
+		return 1
+	}
+	d := NewDaemon()
+	d.lockRelease = release
+	defer release()
+	server, err := StartIPCServer(d.handleIPC)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "connectors daemon:", err)
+		return 1
+	}
+	d.server = server
+	d.restartFeishu()
+	d.broadcastStatus()
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	<-sigCh
+	d.cancel()
+	d.cleanupPending()
+	server.Close()
+	return 0
+}
+
+func acquireDaemonLock() (func(), error) {
+	if err := os.MkdirAll(paths.ConnectorsDir(), 0o700); err != nil {
+		return nil, err
+	}
+	lockPath := paths.ConnectorDaemonLockPath()
+	for attempt := 0; attempt < 2; attempt++ {
+		file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			_, _ = fmt.Fprintf(file, "%d\n", os.Getpid())
+			_ = file.Close()
+			return func() { _ = os.Remove(lockPath) }, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
+		raw, readErr := os.ReadFile(lockPath)
+		if readErr == nil {
+			var pid int
+			_, _ = fmt.Sscanf(strings.TrimSpace(string(raw)), "%d", &pid)
+			if pid > 0 && processAlive(pid) {
+				return nil, errDaemonAlreadyRunning
+			}
+		}
+		_ = os.Remove(lockPath)
+	}
+	return nil, errors.New("could not acquire daemon lock")
+}
+
+func processAlive(pid int) bool {
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	err = proc.Signal(syscall.Signal(0))
+	if err == nil {
+		return true
+	}
+	return errors.Is(err, syscall.EPERM)
+}
+
+func (d *Daemon) restartFeishu() {
+	d.mu.Lock()
+	if d.consumerCancel != nil {
+		d.consumerCancel()
+		d.consumerCancel = nil
+	}
+	d.ready = map[string]bool{}
+	d.statusErr = ""
+	d.mu.Unlock()
+	d.cleanupPending()
+
+	connector, err := d.store.Get(IDFeishu)
+	enabled := err == nil && connector != nil && connector.Enabled && d.store.IsConfigured(*connector)
+	profile := ""
+	if enabled {
+		profile = strings.TrimSpace(connector.Config["profile"])
+	}
+	d.mu.Lock()
+	d.profile = profile
+	d.feishuEnabled = enabled
+	if !enabled || profile == "" {
+		d.mu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(d.ctx)
+	d.consumerCancel = cancel
+	d.mu.Unlock()
+
+	d.groupMu.Lock()
+	if state, loadErr := LoadFeishuState(); loadErr == nil && d.repairExternalBindingsLocked(state) {
+		if saveErr := SaveFeishuState(state); saveErr != nil {
+			log.Log("connectors: save repaired bindings failed: " + saveErr.Error())
+		} else {
+			d.broadcastEvent("feishu.bindings", map[string]any{"bindings": bindingsSlice(state)})
+		}
+	}
+	d.groupMu.Unlock()
+
+	// Resolve bot identity best-effort for mention matching.
+	go func() {
+		if info, err := GetBotInfo(profile); err == nil {
+			d.mu.Lock()
+			d.bot = info
+			d.mu.Unlock()
+		} else {
+			log.Log("connectors: bot info failed: " + err.Error())
+		}
+		d.broadcastStatus()
+	}()
+	keys := append(append([]string(nil), FeishuRequiredEvents...), FeishuCardCallback)
+	for _, key := range keys {
+		go d.consumerLoop(ctx, profile, key)
+	}
+	go d.groupPollLoop(ctx, profile)
+	go d.ensureMainWelcome(ctx, profile)
+}
+
+func (d *Daemon) statusPayload() map[string]any {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ready := map[string]bool{}
+	for k, v := range d.ready {
+		ready[k] = v
+	}
+	return map[string]any{
+		"running":   true,
+		"startedAt": d.startedAt.UnixMilli(),
+		"feishu": map[string]any{
+			"enabled":    d.feishuEnabled,
+			"configured": d.profile != "",
+			"profile":    d.profile,
+			"ready":      ready,
+			"error":      d.statusErr,
+			"botOpenId":  d.bot.OpenID,
+			"botName":    d.bot.Name,
+			"botAppId":   d.bot.AppID,
+		},
+	}
+}
+
+func (d *Daemon) broadcastStatus() {
+	if d.server != nil {
+		d.server.Broadcast("daemon.status", d.statusPayload())
+	}
+}
+
+func (d *Daemon) setConsumerReady(key string, ready bool, errMsg string) {
+	d.mu.Lock()
+	d.ready[key] = ready
+	if ready {
+		d.statusErr = ""
+	} else if errMsg != "" {
+		d.statusErr = errMsg
+	}
+	d.mu.Unlock()
+	d.broadcastStatus()
+}
+
+func (d *Daemon) consumerLoop(ctx context.Context, profile, key string) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		default:
+		}
+		err := d.runConsumer(ctx, profile, key)
+		if ctx.Err() != nil {
+			return
+		}
+		d.setConsumerReady(key, false, errString(err))
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func (d *Daemon) runConsumer(ctx context.Context, profile, key string) error {
+	binary, err := resolveLarkCLI()
+	if err != nil {
+		return err
+	}
+	args := []string{"--profile", profile, "event", "consume", key, "--as", "bot", "--timeout", "7200s"}
+	cmd := exec.Command(binary, args...)
+	cmd.Env = mergedEnv(larkEnv(nil))
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	exited := make(chan struct{})
+	go func() {
+		<-ctx.Done()
+		_ = stdin.Close()
+		select {
+		case <-exited:
+		case <-time.After(5 * time.Second):
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
+		}
+	}()
+	ready := make(chan struct{})
+	var readyOnce sync.Once
+	go func() {
+		scanner := bufio.NewScanner(stderr)
+		scanner.Buffer(make([]byte, 0, 32*1024), 1<<20)
+		for scanner.Scan() {
+			line := scanner.Text()
+			if strings.Contains(line, "[event] ready") {
+				readyOnce.Do(func() { close(ready) })
+				d.setConsumerReady(key, true, "")
+			}
+		}
+	}()
+	go func() {
+		scanner := bufio.NewScanner(stdout)
+		scanner.Buffer(make([]byte, 0, 64*1024), 4<<20)
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if line == "" {
+				continue
+			}
+			var event map[string]any
+			if err := json.Unmarshal([]byte(line), &event); err != nil {
+				continue
+			}
+			normalized := normalizeEvent(event)
+			switch key {
+			case "im.message.receive_v1":
+				d.handleMessageEvent(normalized)
+			case "im.chat.member.user.added_v1", "im.chat.member.user.deleted_v1":
+				d.handleMemberEvent(normalized)
+			case FeishuCardCallback:
+				d.handleCardActionEvent(normalized)
+			}
+		}
+	}()
+	waitErr := cmd.Wait()
+	close(exited)
+	select {
+	case <-ready:
+	default:
+		if waitErr != nil {
+			return waitErr
+		}
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	return waitErr
+}
+
+func normalizeEvent(event map[string]any) map[string]any {
+	out := map[string]any{}
+	if nested, ok := event["event"].(map[string]any); ok {
+		for k, v := range nested {
+			out[k] = v
+		}
+	}
+	for k, v := range event {
+		if k == "event" {
+			continue
+		}
+		if _, exists := out[k]; !exists {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func (d *Daemon) handleIPC(req IPCMessage) IPCMessage {
+	if req.Type == "ping" {
+		return IPCMessage{OK: true}
+	}
+	switch req.Event {
+	case "status":
+		return IPCMessage{OK: true, Data: encodeData(d.statusPayload())}
+	case "feishu.reload":
+		d.restartFeishu()
+		d.broadcastStatus()
+		return IPCMessage{OK: true, Data: encodeData(d.statusPayload())}
+	case "feishu.sync":
+		var payload struct {
+			OwnerOpenID  string            `json:"ownerOpenId"`
+			OwnerName    string            `json:"ownerName"`
+			ProviderID   string            `json:"providerId"`
+			ModelID      string            `json:"modelId"`
+			Cwd          string            `json:"cwd"`
+			OptionValues map[string]string `json:"optionValues"`
+		}
+		_ = decodeData(req.Payload, &payload)
+		if _, err := d.syncMainConfig(payload.OwnerOpenID, payload.OwnerName, payload.ProviderID, payload.ModelID, payload.Cwd, payload.OptionValues); err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		state, _ := LoadFeishuState()
+		return IPCMessage{OK: true, Data: encodeData(map[string]any{
+			"status":   d.statusPayload(),
+			"bindings": bindingsSlice(state),
+		})}
+	case "feishu.createGroup":
+		var payload struct {
+			SessionID          string `json:"sessionId"`
+			Title              string `json:"title"`
+			Cwd                string `json:"cwd"`
+			ProviderID         string `json:"providerId"`
+			ModelID            string `json:"modelId"`
+			ACPSessionID       string `json:"acpSessionId"`
+			ACPSessionProvider string `json:"acpSessionProvider"`
+			Origin             string `json:"origin"`
+		}
+		if err := decodeData(req.Payload, &payload); err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		result, err := d.createGroup(ctx, payload.SessionID, payload.Title, payload.Cwd, payload.ProviderID, payload.ModelID, payload.ACPSessionID, payload.ACPSessionProvider, payload.Origin)
+		if err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		return IPCMessage{OK: true, Data: encodeData(result)}
+	case "feishu.pushMessage":
+		var payload struct {
+			SessionID string `json:"sessionId"`
+			Markdown  string `json:"markdown"`
+		}
+		if err := decodeData(req.Payload, &payload); err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		result, err := d.pushMessage(payload.SessionID, payload.Markdown)
+		if err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		return IPCMessage{OK: true, Data: encodeData(result)}
+	case "feishu.unbind":
+		var payload struct {
+			SessionID string `json:"sessionId"`
+			ChatID    string `json:"chatId"`
+		}
+		if err := decodeData(req.Payload, &payload); err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		binding, err := d.unbind(payload.SessionID, payload.ChatID)
+		if err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		data := map[string]any{"detached": true}
+		if binding != nil {
+			data["binding"] = binding
+		}
+		return IPCMessage{OK: true, Data: encodeData(data)}
+	case "feishu.dissolve":
+		var payload struct {
+			SessionID string `json:"sessionId"`
+			ChatID    string `json:"chatId"`
+		}
+		if err := decodeData(req.Payload, &payload); err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		binding, err := d.dissolveGroup(payload.SessionID, payload.ChatID)
+		if err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		return IPCMessage{OK: true, Data: encodeData(map[string]any{"removed": binding})}
+	case "feishu.respondToAll":
+		var payload struct {
+			ChatID string `json:"chatId"`
+			Value  bool   `json:"value"`
+		}
+		if err := decodeData(req.Payload, &payload); err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		binding, err := d.setRespondToAll(payload.ChatID, payload.Value)
+		if err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		return IPCMessage{OK: true, Data: encodeData(binding)}
+	case "feishu.respondToOthers":
+		var payload struct {
+			ChatID string `json:"chatId"`
+			Value  bool   `json:"value"`
+		}
+		if err := decodeData(req.Payload, &payload); err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		binding, err := d.setRespondToOthers(payload.ChatID, payload.Value)
+		if err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		return IPCMessage{OK: true, Data: encodeData(binding)}
+	case "feishu.refreshGroups":
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		d.mu.Lock()
+		profile := d.profile
+		enabled := d.feishuEnabled
+		d.mu.Unlock()
+		if !enabled || profile == "" {
+			state, _ := LoadFeishuState()
+			return IPCMessage{OK: true, Data: encodeData(map[string]any{"bindings": bindingsSlice(state)})}
+		}
+		removed, err := d.syncGroups(ctx, profile, true)
+		if err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		state, _ := LoadFeishuState()
+		return IPCMessage{OK: true, Data: encodeData(map[string]any{"bindings": bindingsSlice(state), "removed": removed})}
+	case "feishu.mainPrompt":
+		var payload struct {
+			Text       string `json:"text"`
+			MessageID  string `json:"messageId"`
+			ProviderID string `json:"providerId"`
+			ModelID    string `json:"modelId"`
+			Cwd        string `json:"cwd"`
+		}
+		if err := decodeData(req.Payload, &payload); err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		if err := d.enqueueMainPrompt(payload.Text, payload.MessageID, payload.ProviderID, payload.ModelID, payload.Cwd); err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		return IPCMessage{OK: true, Data: encodeData(map[string]any{"queued": true})}
+	case "feishu.mainCancel":
+		var payload struct {
+			SessionID string `json:"sessionId"`
+		}
+		_ = decodeData(req.Payload, &payload)
+		key := FeishuMainSessionID
+		if sessionID := strings.TrimSpace(payload.SessionID); sessionID != "" {
+			key = sessionID
+		}
+		active := d.cancelActiveTask(key, false)
+		return IPCMessage{OK: true, Data: encodeData(map[string]any{"cancelled": active != nil})}
+	case "feishu.mainRewind":
+		var payload struct {
+			SessionID     string `json:"sessionId"`
+			FromMessageID string `json:"fromMessageId"`
+		}
+		if err := decodeData(req.Payload, &payload); err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		result, err := d.rewindMainSession(payload.SessionID, payload.FromMessageID)
+		if err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		return IPCMessage{OK: true, Data: encodeData(result)}
+	case "feishu.mainConfig":
+		var payload struct {
+			ProviderID   string            `json:"providerId"`
+			ModelID      string            `json:"modelId"`
+			Cwd          string            `json:"cwd"`
+			OptionValues map[string]string `json:"optionValues"`
+		}
+		if err := decodeData(req.Payload, &payload); err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		_, err := d.syncMainConfig("", "", payload.ProviderID, payload.ModelID, payload.Cwd, payload.OptionValues)
+		if err != nil {
+			return IPCMessage{Error: err.Error()}
+		}
+		return IPCMessage{OK: true}
+	default:
+		return IPCMessage{Error: "unknown daemon request: " + req.Event}
+	}
+}
+
+func bindingsSlice(state *FeishuState) []FeishuBinding {
+	if state == nil {
+		return []FeishuBinding{}
+	}
+	out := make([]FeishuBinding, 0, len(state.Bindings))
+	for _, binding := range state.Bindings {
+		if binding != nil {
+			out = append(out, *binding)
+		}
+	}
+	return out
+}
+
+func (d *Daemon) syncMainConfig(ownerID, ownerName, providerID, modelID, cwd string, optionValues map[string]string) (*FeishuState, error) {
+	d.groupMu.Lock()
+	defer d.groupMu.Unlock()
+	state, err := LoadFeishuState()
+	if err != nil {
+		return nil, err
+	}
+	changed := false
+	if strings.TrimSpace(ownerID) != "" && state.OwnerOpenID != ownerID {
+		state.OwnerOpenID = ownerID
+		changed = true
+	}
+	if strings.TrimSpace(ownerName) != "" && state.OwnerName != ownerName {
+		state.OwnerName = ownerName
+		changed = true
+	}
+	trimmedProvider := strings.TrimSpace(providerID)
+	trimmedModel := strings.TrimSpace(modelID)
+	modelChanged := false
+	if trimmedProvider != "" && state.MainProviderID != trimmedProvider {
+		state.MainProviderID = trimmedProvider
+		state.MainACPSessionID = ""
+		state.MainACPSessionProvider = ""
+		if events, err := ReadJournal(FeishuMainSessionID); err == nil && BuildJournalContext(events, "") != "" {
+			state.MainNeedsContext = true
+		}
+		if trimmedModel == "" {
+			state.MainModelID = ""
+			state.MainOptionValues = nil
+			modelChanged = true
+		}
+		changed = true
+	}
+	if trimmedModel != "" && state.MainModelID != trimmedModel {
+		state.MainModelID = trimmedModel
+		modelChanged = true
+		changed = true
+	}
+	if optionValues != nil {
+		cleaned := cleanMainOptionValues(optionValues)
+		if !sameStringMap(state.MainOptionValues, cleaned) {
+			state.MainOptionValues = cleaned
+			changed = true
+		}
+	} else if modelChanged && len(state.MainOptionValues) > 0 {
+		state.MainOptionValues = nil
+		changed = true
+	}
+	if strings.TrimSpace(cwd) != "" && state.MainCwd != cwd {
+		state.MainCwd = cwd
+		changed = true
+	}
+	if changed {
+		if err := SaveFeishuState(state); err != nil {
+			return nil, err
+		}
+	}
+	return state, nil
+}
+
+func cleanMainOptionValues(values map[string]string) map[string]string {
+	if len(values) == 0 {
+		return nil
+	}
+	cleaned := make(map[string]string, len(values))
+	for configID, value := range values {
+		configID = strings.TrimSpace(configID)
+		value = strings.TrimSpace(value)
+		if configID != "" && value != "" {
+			cleaned[configID] = value
+		}
+	}
+	if len(cleaned) == 0 {
+		return nil
+	}
+	return cleaned
+}
+
+func sameStringMap(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for key, value := range a {
+		if b[key] != value {
+			return false
+		}
+	}
+	return true
+}
+
+func (d *Daemon) unbind(sessionID, chatID string) (*FeishuBinding, error) {
+	d.groupMu.Lock()
+	defer d.groupMu.Unlock()
+	state, err := LoadFeishuState()
+	if err != nil {
+		return nil, err
+	}
+	binding := BindingByChat(state, chatID)
+	if binding == nil && chatID == "" {
+		binding = BindingBySession(state, sessionID)
+	}
+	if binding == nil {
+		if chatID != "" {
+			return nil, nil
+		}
+		return nil, errors.New("binding not found")
+	}
+	journalSessionID := binding.SessionID
+	DetachBindingFromSession(state, binding)
+	if err := SaveFeishuState(state); err != nil {
+		return nil, err
+	}
+	if err := ClearJournal(journalSessionID); err != nil {
+		log.Log("connectors: clear journal failed: " + err.Error())
+	}
+	if d.server != nil {
+		d.server.Broadcast("feishu.binding", map[string]any{
+			"chatId":    binding.ChatID,
+			"sessionId": binding.SessionID,
+			"binding":   binding,
+			"detached":  true,
+		})
+	}
+	return binding, nil
+}
+
+func (d *Daemon) dissolveGroup(sessionID, chatID string) (*FeishuBinding, error) {
+	d.groupMu.Lock()
+	defer d.groupMu.Unlock()
+	_, profile, err := d.feishuConnector()
+	if err != nil {
+		return nil, err
+	}
+	state, err := LoadFeishuState()
+	if err != nil {
+		return nil, err
+	}
+	binding := BindingByChat(state, chatID)
+	if binding == nil && strings.TrimSpace(chatID) == "" {
+		binding = BindingBySession(state, sessionID)
+	}
+	if binding == nil {
+		return nil, errors.New("binding not found")
+	}
+	if err := DissolveChat(profile, binding.ChatID); err != nil {
+		return nil, err
+	}
+	RemoveBinding(state, binding.ChatID)
+	if err := SaveFeishuState(state); err != nil {
+		return nil, err
+	}
+	if binding.Origin == "bridge" {
+		_ = ClearJournal(binding.SessionID)
+	}
+	if d.server != nil {
+		d.server.Broadcast("feishu.binding.removed", map[string]any{
+			"chatId":       binding.ChatID,
+			"sessionId":    binding.SessionID,
+			"origin":       binding.Origin,
+			"clearSession": binding.Origin == "bridge",
+		})
+	}
+	return binding, nil
+}
+
+func (d *Daemon) updateFeishuBinding(chatID string, update func(*FeishuBinding)) (*FeishuBinding, error) {
+	d.groupMu.Lock()
+	defer d.groupMu.Unlock()
+	state, err := LoadFeishuState()
+	if err != nil {
+		return nil, err
+	}
+	binding := BindingByChat(state, chatID)
+	if binding == nil {
+		return nil, errors.New("binding not found")
+	}
+	update(binding)
+	binding.UpdatedAt = time.Now().UnixMilli()
+	if err := SaveFeishuState(state); err != nil {
+		return nil, err
+	}
+	if d.server != nil {
+		d.server.Broadcast("feishu.binding", map[string]any{
+			"chatId":    binding.ChatID,
+			"sessionId": binding.SessionID,
+			"binding":   binding,
+		})
+	}
+	return binding, nil
+}
+
+func (d *Daemon) setRespondToAll(chatID string, value bool) (*FeishuBinding, error) {
+	return d.updateFeishuBinding(chatID, func(binding *FeishuBinding) {
+		binding.RespondToAll = value
+	})
+}
+
+func (d *Daemon) setRespondToOthers(chatID string, value bool) (*FeishuBinding, error) {
+	return d.updateFeishuBinding(chatID, func(binding *FeishuBinding) {
+		binding.RespondToOthers = value
+	})
+}
+
+func newID(prefix string) string {
+	buf := make([]byte, 8)
+	_, _ = rand.Read(buf)
+	return prefix + hex.EncodeToString(buf)
+}
+
+func sanitizeFileName(name string) string {
+	base := filepath.Base(strings.TrimSpace(name))
+	if base == "." || base == string(filepath.Separator) || base == "" {
+		return "attachment"
+	}
+	var b strings.Builder
+	for _, r := range base {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9',
+			r == '.', r == '-', r == '_', r == ' ', r >= 0x4e00 && r <= 0x9fff:
+			b.WriteRune(r)
+		default:
+			b.WriteRune('_')
+		}
+	}
+	if b.Len() == 0 {
+		return "attachment"
+	}
+	return b.String()
+}
+
+func startDetachedDaemon(binary string) error {
+	if _, err := DialIPC(); err == nil {
+		return nil
+	}
+	if strings.TrimSpace(binary) == "" {
+		binary = paths.RuntimeBinaryPath()
+	}
+	if err := os.MkdirAll(paths.ConnectorsDir(), 0o700); err != nil {
+		return err
+	}
+	logFile, err := os.OpenFile(paths.ConnectorDaemonLogPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer logFile.Close()
+	cmd := exec.Command(binary, "connectors", "daemon")
+	cmd.Stdin = nil
+	cmd.Stdout = logFile
+	cmd.Stderr = logFile
+	cmd.Env = mergedEnv(nil)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	_ = cmd.Process.Release()
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		if client, err := DialIPC(); err == nil {
+			client.Close()
+			return nil
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	return errors.New("connector daemon did not start")
+}
+
+// EnsureServiceAndDaemon installs the OS background service (best-effort) and ensures it is running.
+func EnsureServiceAndDaemon(binary string) error {
+	if strings.TrimSpace(binary) == "" {
+		binary = paths.RuntimeBinaryPath()
+	}
+	if err := InstallDaemonService(binary); err != nil {
+		log.Log("connectors: install service failed: " + err.Error())
+	}
+	if client, err := DialIPC(); err == nil {
+		client.Close()
+		return nil
+	}
+	return startDetachedDaemon(binary)
+}
+
+// ensureMainWelcome sends the first-connection DM welcome card once.
+func (d *Daemon) ensureMainWelcome(ctx context.Context, profile string) {
+	state, err := LoadFeishuState()
+	if err != nil || state.MainWelcomeSent {
+		return
+	}
+	connector, err := d.store.Get(IDFeishu)
+	if err != nil {
+		return
+	}
+	owner := strings.TrimSpace(connector.Config["ownerOpenId"])
+	if owner == "" {
+		owner = strings.TrimSpace(state.OwnerOpenID)
+	}
+	if owner == "" {
+		return
+	}
+	// Let config settle / auth become ready.
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(2 * time.Second):
+	}
+	text := "飞书已连接 OpenSider。你可以直接在这里和我聊天；定时任务和会话的状态通知也会发到这个会话。"
+	card := BuildMarkdownCard("OpenSider 已连接", text)
+	if _, err := SendCard(profile, state.MainChatID, owner, card, "opensider-main-welcome"); err != nil {
+		log.Log("connectors: main welcome failed: " + err.Error())
+		return
+	}
+	state.MainWelcomeSent = true
+	_ = SaveFeishuState(state)
+	message := JournalMessage{
+		ID:        "welcome-main",
+		Role:      "assistant",
+		Text:      text,
+		Source:    "feishu",
+		CreatedAt: time.Now().Format(time.RFC3339),
+	}
+	_ = AppendJournal(FeishuMainSessionID, JournalEvent{
+		Type: "message", ID: message.ID, Role: message.Role, Text: message.Text,
+		Source: message.Source, CreatedAt: message.CreatedAt,
+	})
+	if d.server != nil {
+		d.server.Broadcast("feishu.message", map[string]any{
+			"sessionId": FeishuMainSessionID,
+			"message":   message,
+		})
+	}
+}
+
+func (d *Daemon) queueFor(chatID string) *chatQueue {
+	d.queuesMu.Lock()
+	defer d.queuesMu.Unlock()
+	q := d.queues[chatID]
+	if q == nil {
+		q = &chatQueue{}
+		d.queues[chatID] = q
+	}
+	return q
+}
+
+func (d *Daemon) enqueueTask(task *chatTask) {
+	if task != nil && task.Kind == "main" {
+		d.mainMu.Lock()
+		defer d.mainMu.Unlock()
+	}
+	d.enqueueTaskLocked(task)
+}
+
+func (d *Daemon) enqueueTaskLocked(task *chatTask) {
+	q := d.queueFor(task.ChatID)
+	q.mu.Lock()
+	q.items = append(q.items, task)
+	start := !q.running
+	if start {
+		q.running = true
+	}
+	q.mu.Unlock()
+	if start {
+		go d.drainQueue(task.ChatID, q)
+	}
+}
+
+func (d *Daemon) beginActiveTask(key string, parent context.Context) (context.Context, *activeChatTask) {
+	ctx, cancel := context.WithCancel(parent)
+	task := &activeChatTask{cancel: cancel, done: make(chan struct{})}
+	d.activeMu.Lock()
+	d.active[key] = task
+	d.activeMu.Unlock()
+	return ctx, task
+}
+
+func (d *Daemon) endActiveTask(key string, task *activeChatTask) {
+	if task == nil {
+		return
+	}
+	d.activeMu.Lock()
+	if d.active[key] == task {
+		delete(d.active, key)
+	}
+	d.activeMu.Unlock()
+	task.cancel()
+	close(task.done)
+}
+
+func (d *Daemon) cancelActiveTask(key string, silent bool) *activeChatTask {
+	d.activeMu.Lock()
+	task := d.active[key]
+	if task != nil && silent {
+		task.silent = true
+	}
+	d.activeMu.Unlock()
+	if task != nil {
+		task.cancel()
+	}
+	return task
+}
+
+func (d *Daemon) activeTaskSilent(task *activeChatTask) bool {
+	if task == nil {
+		return false
+	}
+	d.activeMu.Lock()
+	defer d.activeMu.Unlock()
+	return task.silent
+}
+
+func (d *Daemon) dropQueuedTasks(key string) []*chatTask {
+	q := d.queueFor(key)
+	q.mu.Lock()
+	items := q.items
+	q.items = nil
+	q.mu.Unlock()
+	return items
+}
+
+func (d *Daemon) drainQueue(chatID string, q *chatQueue) {
+	for {
+		q.mu.Lock()
+		if len(q.items) == 0 {
+			q.running = false
+			q.mu.Unlock()
+			return
+		}
+		task := q.items[0]
+		q.items = q.items[1:]
+		q.mu.Unlock()
+		d.processTask(task)
+	}
+}
+
+func (d *Daemon) broadcastEvent(event string, payload any) {
+	if d.server != nil {
+		d.server.Broadcast(event, payload)
+	}
+}
+
+func (d *Daemon) cleanupPending() {
+	d.pendingMu.Lock()
+	items := make([]*pendingInteraction, 0, len(d.pending))
+	for _, item := range d.pending {
+		items = append(items, item)
+	}
+	d.pending = map[string]*pendingInteraction{}
+	d.pendingByMessage = map[string]string{}
+	d.pendingMu.Unlock()
+	for _, item := range items {
+		d.resolveInteraction(item, map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, "已取消", "")
+	}
+}
+
+// helper to write JSON to a loggable buffer
+func compactJSON(v any) string {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return ""
+	}
+	var buf bytes.Buffer
+	_ = json.Compact(&buf, raw)
+	return buf.String()
+}

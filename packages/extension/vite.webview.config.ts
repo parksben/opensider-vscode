@@ -18,5 +18,6 @@ export default defineConfig({
   build: {
     outDir: path.join(root, "dist/panel"),
     emptyOutDir: true,
+    assetsInlineLimit: 128 * 1024,
   },
 });

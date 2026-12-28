@@ -15,6 +15,7 @@ import { findMatchRanges } from "../at-menu-search";
 import { SKILL_DETAIL_PX, SKILL_LIST_MIN_PX } from "../layout";
 import { t, type Locale, type MessageKey } from "../i18n";
 import { HighlightText } from "./HighlightText";
+import { OverlayScrollbar } from "./OverlayScrollbar";
 import { RippleButton } from "./RippleButton";
 
 const SAFE = 16;
@@ -57,8 +58,8 @@ const SOURCE_LABEL: Record<SkillSource, MessageKey> = {
 function matchSkill(skill: SkillItem, query: string): Match | null {
   const needle = query.trim().toLowerCase();
   if (!needle) return { skill, ranges: [] };
-  if (skill.name.toLowerCase().includes(needle)) return { skill, ranges: findMatchRanges(skill.alias, query) };
-  if (skill.alias.toLowerCase().includes(needle)) return { skill, ranges: findMatchRanges(skill.alias, query) };
+  if (skill.name.toLowerCase().includes(needle)) return { skill, ranges: findMatchRanges(skill.alias, needle) };
+  if (skill.alias.toLowerCase().includes(needle)) return { skill, ranges: findMatchRanges(skill.alias, needle) };
   if ((skill.description ?? "").toLowerCase().includes(needle)) return { skill, ranges: [] };
   return null;
 }
@@ -90,7 +91,6 @@ export function SlashMenu({
   skills,
   ignoreRef,
   getAnchorRect,
-  onQuery,
   onSelect,
   onClose,
 }: {
@@ -100,13 +100,12 @@ export function SlashMenu({
   skills: SkillItem[];
   ignoreRef?: RefObject<HTMLElement | null>;
   getAnchorRect?: () => DOMRect | undefined;
-  onQuery: (query: string) => void;
   onSelect: (skill: SkillItem) => void;
   onClose: () => void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
   const [keyboardIndex, setKeyboardIndex] = useState(0);
   const [pointerIndex, setPointerIndex] = useState<number | null>(null);
   const [pos, setPos] = useState({ top: 0, left: 0, width: STACKED_WIDTH, maxHeight: 224, ready: false });
@@ -210,9 +209,6 @@ export function SlashMenu({
 
   useLayoutEffect(() => {
     if (!open) return;
-    // 搜索框弹出即聚焦，和模型下拉的筛选框同一套手感。
-    inputRef.current?.focus();
-    inputRef.current?.select();
     openAtMenuLock();
     pendingCloseRef.current = false;
     const onPointer = (event: PointerEvent) => {
@@ -271,7 +267,8 @@ export function SlashMenu({
   if (!open) return null;
 
   const list = (
-    <div ref={listRef} data-skill-list="" className="min-h-0 flex-1 overflow-y-auto py-1">
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div ref={listRef} data-skill-list="" className="cs-overlay-scroll-host min-h-0 flex-1 overflow-y-auto py-1">
       {matches.length === 0 ? (
         <p className="px-2.5 py-1.5 text-[12px] text-[var(--muted)]">{t(locale, "skillNoMatches")}</p>
       ) : (
@@ -306,26 +303,34 @@ export function SlashMenu({
           );
         })
       )}
+      </div>
+      <OverlayScrollbar scrollerRef={listRef} />
     </div>
   );
 
   const detail = active ? (
     <div
-      data-skill-detail=""
-      className={twoColumn ? "min-h-0 overflow-y-auto" : "min-h-0 overflow-y-auto border-t border-[var(--line)]"}
+      className={`relative flex min-h-0 flex-col ${twoColumn ? "flex-1" : "border-t border-[var(--line)]"}`}
       style={twoColumn ? undefined : { maxHeight: STACKED_DETAIL_MAX }}
     >
-      <p className="text-[12px] text-[var(--text)]">{active.skill.alias}</p>
-      {active.skill.alias !== active.skill.name ? (
-        <p className="mt-0.5 text-[11px] text-[var(--muted)]">{`/${active.skill.name}`}</p>
-      ) : null}
-      <p className="mt-1 text-[10px] uppercase tracking-wide text-[var(--muted)]">{t(locale, "skillPath")}</p>
-      <p className="break-all text-[11px] text-[var(--muted)]">{active.skill.path}</p>
-      {active.skill.description ? (
-        <p className="mt-1.5 whitespace-pre-wrap break-words text-[11.5px] leading-[1.5] text-[var(--muted)]">
-          {active.skill.description}
-        </p>
-      ) : null}
+      <div
+        ref={detailRef}
+        data-skill-detail=""
+        className="cs-overlay-scroll-host min-h-0 flex-1 overflow-y-auto"
+      >
+        <p className="text-[12px] text-[var(--text)]">{active.skill.alias}</p>
+        {active.skill.alias !== active.skill.name ? (
+          <p className="mt-0.5 text-[11px] text-[var(--muted)]">{`/${active.skill.name}`}</p>
+        ) : null}
+        <p className="mt-1 text-[10px] uppercase tracking-wide text-[var(--muted)]">{t(locale, "skillPath")}</p>
+        <p className="break-all text-[11px] text-[var(--muted)]">{active.skill.path}</p>
+        {active.skill.description ? (
+          <p className="mt-1.5 whitespace-pre-wrap break-words text-[11.5px] leading-[1.5] text-[var(--muted)]">
+            {active.skill.description}
+          </p>
+        ) : null}
+      </div>
+      <OverlayScrollbar scrollerRef={detailRef} />
     </div>
   ) : null;
 
@@ -348,20 +353,6 @@ export function SlashMenu({
           {detail ? <div className="shrink-0 px-2.5 py-2">{detail}</div> : null}
         </div>
       )}
-      <div className="shrink-0 border-t border-[var(--line)] px-2 py-1.5">
-        <input
-          ref={inputRef}
-          data-skill-search=""
-          value={query}
-          placeholder={t(locale, "skillFilter")}
-          onChange={(event) => onQuery(event.target.value)}
-          // 打字只筛列表：菜单里的搜索框不参与发送、也不换行。
-          onKeyDown={(event) => {
-            if (isEnterKey(event)) event.preventDefault();
-          }}
-          className="w-full bg-transparent text-[12px] text-[var(--text)] outline-none placeholder:text-[var(--muted)]"
-        />
-      </div>
     </div>,
     document.body,
   );

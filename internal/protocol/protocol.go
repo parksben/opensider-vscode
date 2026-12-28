@@ -56,6 +56,7 @@ type AgentInfo struct {
 	Installed bool      `json:"installed"`
 	Hint      string    `json:"hint,omitempty"`
 	Caps      AgentCaps `json:"caps"`
+	Disabled  bool      `json:"disabled,omitempty"`
 }
 
 type AgentProgress struct {

@@ -2,6 +2,89 @@
 
 [中文](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.zh-CN.md)
 
+## 0.6.1
+
+Fix Feishu connector state and main-session Agent/model sync after setup, show Group chat settings only when Feishu is connected, and convert a session's bound Feishu group into an external group (preserving response settings) when the session is deleted.
+Polish the chat and settings UI: use a standard loading spinner for the Feishu chat button, remove the redundant success dialog after opening Feishu, skip archived sessions when selection falls back, and refine Feishu copy, the model picker icon, and permission descriptions.
+
+## 0.6.0
+
+Refresh scheduled tasks and quick commands with filterable lists, sticky toolbars, last-run/last-used status, anchored confirmations, and a dedicated run-history page.
+Add Agent enable/disable controls and a sidebar/window toggle that opens a focused standalone window, unify the panel background across light and dark themes, and refine session drawer hover and resize behavior.
+Hide all restore-checkpoint actions while a turn is running and simplify macOS permission descriptions.
+
+## 0.5.3
+
+Reset stale macOS TCC records for a capability before opening its authorization prompt, so System Settings no longer shows an already-enabled Accessibility switch that prevents the settings page from detecting the grant.
+
+## 0.5.2
+
+Align the fullscreen edit button and refine the Markdown editor top bar with shortcut tooltips and updated overlay hints. Add built-in guidance for parallel repository work using git worktrees, with user confirmation before commit and merge.
+
+## 0.5.1
+
+Localized scheduled-task errors, replaced the one-time task toggle with an automatic time-based enable flow and an Expired marker, and made version-update prompts timely with a one-hour throttle and a fresh check when entering Settings. Also replaced native date/time inputs with a themed picker, switched recurring tasks to a validated cron expression field with live localized descriptions, added a fullscreen two-pane Markdown editor tab for scheduled-task prompts and quick commands with save, undo, redo, and unsaved-change prompts, and added install/update star and issue-feedback guidance.
+
+## 0.5.0
+
+Adds OS-level scheduled tasks with an independent persistent context, and # quick commands with a caret-anchored picker and composer chips. Scheduled tasks and quick commands are managed from compact sidebar modals with final-result-only run history, and one-time task completion, form styling and quick-command interactions were fixed.
+
+## 0.4.9
+
+Fixed the Agent page overflowing in narrow side panels, improved macOS system permissions on older macOS releases, and fixed the composer agent switcher menu not opening. macOS builds now target macOS 13.0, stale permission records are cleared after upgrading so Accessibility grants take effect, and the permission guide uses a normal window level with a single-instance guard.
+
+## 0.4.8
+
+Smoothed session drawer width dragging in both pinned and auto-hide modes by updating width per animation frame without re-rendering the whole app, and renamed the Chinese pin tooltip to 「列表常驻」.
+
+## 0.4.7
+
+Removed the header's bottom divider and title icon, and strengthened the transcript scroll masks with a 36px eased gradient, matching the header background for the top edge and the conversation background for the bottom edge.
+
+## 0.4.6
+
+Replaced the drawer's spring-damped motion with a clean 300ms ease-out slide, keeping the left edge flush with the viewport with no gap during transitions.
+
+## 0.4.5
+
+Refined the session drawer with a hover-on-handle trigger, a 300ms spring-damped slide transition, a 300ms close grace period, and auto-collapse after switching sessions in auto-hide mode.
+Generated new session titles from the first user message while the first turn runs, with manual renames always taking precedence.
+Hid the Restore Checkpoint action above the running turn while a response is in progress.
+
+## 0.4.4
+
+Closed the skill picker as soon as the `/` query contains whitespace, so spaces no longer get captured by the menu.
+Remembered reasoning effort and other agent options per model, restoring the user's choice after model switches, session reloads, and turn resets.
+
+## 0.4.3
+
+Added an interactive conversation navigator and unified overlay scrollbars across the panel.
+Refined Settings permission controls with solid actions, ripple feedback, loading states, and more reliable macOS Automation authorization.
+Kept skill filtering inline in the composer and refined header navigation with a borderless sidebar toggle.
+
+## 0.4.2
+
+Fixed macOS permission status so Screen Recording and Accessibility show as granted after re-authorization.
+Cleared stale TCC records when the ad-hoc Helper identity changes and removed the direct-execution status fallback that could report the wrong process's permissions.
+Permission status queries now consistently launch the Helper through LaunchServices with more reliable handling.
+
+## 0.4.1
+
+Added a conversation navigator rail for jumping between user messages in long chats.
+Refined the UI with theme-aware auto-hiding overlay scrollbars and a calmer dot rail.
+Fixed permission onboarding popping up on reload; it now appears only for live agent tool calls or explicit user action.
+
+## 0.4.0
+
+Redesigned the side panel with a right navigation rail, left session drawer, and dedicated Agent and Settings pages.
+Added native system-permission onboarding with a shared macOS Helper and prompt-driven Automation setup.
+Added agent-generated session titles, Restore Checkpoint history rollback, and transcript wrapping fixes.
+
+## 0.3.20
+
+Rebuilt sessions now carry the newest conversation turns instead of the oldest ones, so long chats stay on the current task after regeneration, forks, or agent switches.
+Oversized messages and tool commands are clipped so recent context is preserved.
+
 ## 0.3.19
 
 Full workspace transcripts now use IndexedDB instead of synchronous localStorage.

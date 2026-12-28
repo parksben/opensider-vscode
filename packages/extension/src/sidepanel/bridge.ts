@@ -42,6 +42,7 @@ export const TABS_EVENT = "opensider-tabs";
 export const WORKSPACE_EVENT = "opensider-workspace";
 export const TERMINAL_EVENT = "opensider-terminal";
 export const ACTIVE_FILE_EVENT = "opensider-active-file";
+export const DETACH_EVENT = "opensider-detach";
 
 let latestTabs: EditorTab[] = [];
 export function currentEditorTabs(): EditorTab[] {
@@ -64,6 +65,7 @@ window.addEventListener("message", (event: MessageEvent) => {
         cwd?: string;
         name?: string;
         statePath?: string;
+        detached?: boolean;
       }
     | undefined;
   if (!data) return;
@@ -111,9 +113,16 @@ window.addEventListener("message", (event: MessageEvent) => {
       }),
     );
   }
+  if (data.type === "detach.state") {
+    window.dispatchEvent(new CustomEvent(DETACH_EVENT, { detail: Boolean(data.detached) }));
+  }
 });
 
 /** Opens a path in the editor. Line numbers are optional and 1-based. */
+export function toggleDetached(): void {
+  postExtension({ type: "detach.toggle" });
+}
+
 export function openInEditor(path: string, startLine?: number, endLine?: number): void {
   postExtension({ type: "open", path, startLine, endLine });
 }
