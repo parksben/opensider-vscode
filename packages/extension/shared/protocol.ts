@@ -429,6 +429,12 @@ export type ExtToHost =
       currentWindow?: EditorWindow;
       /** 「立即发送」：该会话正在跑就先取消它，等它收尾再开始这一轮。 */
       interrupt?: boolean;
+      /** Extension-only metadata used to rebuild the active turn after a panel refresh/detach. */
+      localSessionId?: string;
+      messageId?: string;
+      userText?: string;
+      userAttachments?: AttachmentItem[];
+      modelId?: string;
     }
   | { type: "cancel"; sessionId?: string }
   | { type: "session.new"; requestId?: string }
@@ -615,6 +621,29 @@ export type HostStatusState = "starting" | "idle" | "connecting" | "ready" | "er
 
 export type FsPickMode = "mixed" | "files" | "folders";
 
+export type AcpUpdateMessage = { type: "update"; update: Record<string, unknown>; sessionId?: string };
+
+export type TurnReplayPrompt = {
+  messageId?: string;
+  text?: string;
+  attachments?: AttachmentItem[];
+};
+
+export type TurnReplaySnapshot = {
+  localSessionId?: string;
+  running: boolean;
+  startedAt?: number;
+  durationMs?: number;
+  modelId?: string;
+  prompt?: TurnReplayPrompt;
+};
+
+export type FeishuReplayUpdate = {
+  assistantId?: string;
+  modelId?: string;
+  update: Record<string, unknown>;
+};
+
 export type HostToExt =
   | { type: "hello"; workspace: string; agentPath: string; providerId?: string; version?: string }
   | { type: "release"; version?: string; latest?: string; checkedAt?: string; announce?: boolean; requestId?: string }
@@ -645,7 +674,25 @@ export type HostToExt =
       skipped?: string[];
       error?: string;
     }
-  | { type: "update"; update: Record<string, unknown>; sessionId?: string }
+  | AcpUpdateMessage
+  | {
+      type: "turn.replay";
+      sessionId: string;
+      updates: AcpUpdateMessage[];
+      messages?: HostToExt[];
+      snapshot?: TurnReplaySnapshot;
+    }
+  | { type: "turns.running"; sessionIds: string[] }
+  | {
+      type: "connectors.feishuReplay";
+      sessionId: string;
+      running: boolean;
+      startedAt?: number;
+      durationMs?: number;
+      updates: FeishuReplayUpdate[];
+      messages?: ConnectorJournalEvent[];
+    }
+  | { type: "replay.done" }
   | { type: "permission"; id: number; params: Record<string, unknown>; sessionId?: string }
   | { type: "cursor"; id?: number; method: string; params: Record<string, unknown>; sessionId?: string }
   | { type: "turn.end"; stopReason: string; sessionId?: string; error?: string; interrupted?: boolean }

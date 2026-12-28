@@ -3,7 +3,14 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSyn
 import { homedir } from "node:os";
 import path from "node:path";
 import * as vscode from "vscode";
-import { sameActiveFile, Throttle, type ActiveFile } from "@shared";
+import {
+  sameActiveFile,
+  Throttle,
+  type ActiveFile,
+  type ConnectorJournalEvent,
+  type FeishuReplayUpdate,
+  type TurnReplayPrompt,
+} from "@shared";
 import { readActiveFile } from "./active-file";
 import { HostProcess, hostBinary, type HostMessage } from "./host";
 import { readSelection, selectionKey, workspaceCwd, type CodeAttachment } from "./selection";
@@ -206,6 +213,34 @@ function prepareStableHost(extensionPath: string): string {
   return existsSync(target) ? target : bundled;
 }
 
+type TurnReplayBuffer = {
+  sessionId: string;
+  localSessionId?: string;
+  prompt?: TurnReplayPrompt;
+  modelId?: string;
+  updates: Array<{ type: "update"; update: Record<string, unknown>; sessionId?: string }>;
+  messages: HostMessage[];
+  bytes: number;
+  running: boolean;
+  startedAt: number;
+  durationMs?: number;
+  cleanupTimer?: ReturnType<typeof setTimeout>;
+};
+
+type FeishuReplayBuffer = {
+  sessionId: string;
+  running: boolean;
+  startedAt: number;
+  durationMs?: number;
+  updates: FeishuReplayUpdate[];
+  messages: ConnectorJournalEvent[];
+  bytes: number;
+  cleanupTimer?: ReturnType<typeof setTimeout>;
+};
+
+const REPLAY_MAX_BYTES = 4 * 1024 * 1024;
+const REPLAY_GRACE_MS = 10_000;
+
 class ChatViewProvider implements vscode.WebviewViewProvider {
   private view: vscode.WebviewView | undefined;
   private panel: vscode.WebviewPanel | undefined;
@@ -214,9 +249,14 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
   private hydrated = false;
   private disposing = false;
   private host = new HostProcess({
-    onMessage: (message) => this.post({ type: "host", message }),
-    onExit: (error) => this.post({ type: "host", message: { type: "status", state: "error", error } }),
+    onMessage: (message) => this.onHostMessage(message),
+    onExit: (error) => {
+      this.clearReplays();
+      this.post({ type: "host", message: { type: "status", state: "error", error } });
+    },
   });
+  private turnReplays = new Map<string, TurnReplayBuffer>();
+  private feishuReplays = new Map<string, FeishuReplayBuffer>();
   private dismissedKey = "";
   /**
    * Last active-file report actually sent. Cursor movement fires constantly, and most
@@ -243,6 +283,204 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
     private readonly context: vscode.ExtensionContext,
     private readonly hostPath: string,
   ) {}
+
+  private hasReadyWebview(): boolean {
+    return (Boolean(this.view) && this.viewReady) || (Boolean(this.panel) && this.panelReady);
+  }
+
+  private scheduleTurnCleanup(buffer: TurnReplayBuffer): void {
+    if (buffer.cleanupTimer) clearTimeout(buffer.cleanupTimer);
+    buffer.cleanupTimer = setTimeout(() => {
+      buffer.cleanupTimer = undefined;
+      this.turnReplays.delete(buffer.sessionId);
+    }, REPLAY_GRACE_MS);
+  }
+
+  private scheduleFeishuCleanup(buffer: FeishuReplayBuffer): void {
+    if (buffer.cleanupTimer) clearTimeout(buffer.cleanupTimer);
+    buffer.cleanupTimer = setTimeout(() => {
+      buffer.cleanupTimer = undefined;
+      this.feishuReplays.delete(buffer.sessionId);
+    }, REPLAY_GRACE_MS);
+  }
+
+  private clearReplays(): void {
+    for (const buffer of this.turnReplays.values()) {
+      if (buffer.cleanupTimer) clearTimeout(buffer.cleanupTimer);
+    }
+    for (const buffer of this.feishuReplays.values()) {
+      if (buffer.cleanupTimer) clearTimeout(buffer.cleanupTimer);
+    }
+    this.turnReplays.clear();
+    this.feishuReplays.clear();
+  }
+
+  private recordOutboundPrompt(message: HostMessage): void {
+    const sessionId = typeof message.sessionId === "string" ? message.sessionId : "";
+    if (!sessionId || message.steer === true) return;
+    const previous = this.turnReplays.get(sessionId);
+    if (previous?.cleanupTimer) clearTimeout(previous.cleanupTimer);
+    const prompt: TurnReplayPrompt | undefined =
+      typeof message.messageId === "string" || message.userText !== undefined
+        ? {
+            messageId: typeof message.messageId === "string" ? message.messageId : undefined,
+            text: typeof message.userText === "string" ? message.userText : undefined,
+            attachments: Array.isArray(message.userAttachments)
+              ? (message.userAttachments as TurnReplayPrompt["attachments"])
+              : undefined,
+          }
+        : undefined;
+    this.turnReplays.set(sessionId, {
+      sessionId,
+      localSessionId: typeof message.localSessionId === "string" ? message.localSessionId : undefined,
+      prompt,
+      modelId: typeof message.modelId === "string" ? message.modelId : undefined,
+      updates: [],
+      messages: [],
+      bytes: 0,
+      running: true,
+      startedAt: Date.now(),
+    });
+  }
+
+  private onHostMessage(message: HostMessage): void {
+    this.recordHostMessage(message);
+    this.post({ type: "host", message });
+  }
+
+  private recordHostMessage(message: HostMessage): void {
+    const sessionId = typeof message.sessionId === "string" ? message.sessionId : "";
+    if (message.type === "update" && sessionId) {
+      const buffer = this.turnReplays.get(sessionId);
+      if (!buffer || buffer.bytes >= REPLAY_MAX_BYTES) return;
+      const update = (message.update && typeof message.update === "object"
+        ? message.update
+        : {}) as Record<string, unknown>;
+      buffer.updates.push({ type: "update", update, sessionId });
+      buffer.bytes += JSON.stringify(update).length;
+      return;
+    }
+    if (message.type === "turn.end" && sessionId) {
+      const buffer = this.turnReplays.get(sessionId);
+      if (buffer?.running && message.interrupted !== true) {
+        buffer.running = false;
+        buffer.durationMs = Math.max(0, Date.now() - buffer.startedAt);
+        if (this.hasReadyWebview()) this.scheduleTurnCleanup(buffer);
+      }
+      return;
+    }
+    if (message.type === "connectors.daemonEvent") {
+      this.recordFeishuEvent(message.event, message.payload);
+    }
+  }
+
+  private recordFeishuEvent(event: unknown, payload: unknown): void {
+    if (typeof event !== "string") return;
+    const data = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+    const sessionId = typeof data.sessionId === "string" ? data.sessionId : "";
+    if (!sessionId) return;
+    if (event === "feishu.busy") {
+      if (data.busy === true) {
+        const previous = this.feishuReplays.get(sessionId);
+        if (previous?.cleanupTimer) clearTimeout(previous.cleanupTimer);
+        this.feishuReplays.set(sessionId, {
+          sessionId,
+          running: true,
+          startedAt: Date.now(),
+          updates: [],
+          messages: [],
+          bytes: 0,
+        });
+        return;
+      }
+      const buffer = this.feishuReplays.get(sessionId);
+      if (buffer?.running) {
+        buffer.running = false;
+        buffer.durationMs = Math.max(0, Date.now() - buffer.startedAt);
+        if (this.hasReadyWebview()) this.scheduleFeishuCleanup(buffer);
+      }
+      return;
+    }
+    const buffer = this.feishuReplays.get(sessionId);
+    if (!buffer || buffer.bytes >= REPLAY_MAX_BYTES) return;
+    if (event === "feishu.update") {
+      const update = data.update;
+      if (!update || typeof update !== "object") return;
+      const item: FeishuReplayUpdate = {
+        assistantId: typeof data.assistantMessageId === "string" ? data.assistantMessageId : undefined,
+        modelId: typeof data.modelId === "string" ? data.modelId : undefined,
+        update: update as Record<string, unknown>,
+      };
+      buffer.updates.push(item);
+      buffer.bytes += JSON.stringify(update).length;
+      return;
+    }
+    if (event === "feishu.message") {
+      const raw = data.message && typeof data.message === "object" ? (data.message as Record<string, unknown>) : undefined;
+      if (!raw) return;
+      const journal: ConnectorJournalEvent = {
+        type: "message",
+        id: typeof raw.id === "string" ? raw.id : undefined,
+        role: raw.role === "assistant" ? "assistant" : "user",
+        text: typeof raw.text === "string" ? raw.text : undefined,
+        attachments: Array.isArray(raw.attachments)
+          ? (raw.attachments as ConnectorJournalEvent["attachments"])
+          : undefined,
+        sender: typeof raw.sender === "string" ? raw.sender : undefined,
+        source: typeof raw.source === "string" ? raw.source : undefined,
+        createdAt: typeof raw.createdAt === "string" ? raw.createdAt : undefined,
+      };
+      buffer.messages.push(journal);
+      buffer.bytes += JSON.stringify(journal).length;
+    }
+  }
+
+  private sendToSource(source: "view" | "panel", message: unknown): void {
+    const webview = source === "panel" ? this.panel?.webview : this.view?.webview;
+    if (!webview) return;
+    void webview.postMessage(message).then(undefined, (error: unknown) => {
+      console.warn("opensider: webview postMessage failed", error);
+    });
+  }
+
+  private replayActive(source: "view" | "panel"): void {
+    for (const [sessionId, buffer] of this.turnReplays) {
+      this.sendToSource(source, {
+        type: "host",
+        message: {
+          type: "turn.replay",
+          sessionId,
+          updates: buffer.updates,
+          ...(buffer.messages.length > 0 ? { messages: buffer.messages } : {}),
+          snapshot: {
+            localSessionId: buffer.localSessionId,
+            running: buffer.running,
+            startedAt: buffer.startedAt,
+            durationMs: buffer.durationMs,
+            modelId: buffer.modelId,
+            prompt: buffer.prompt,
+          },
+        },
+      });
+      if (!buffer.running) this.scheduleTurnCleanup(buffer);
+    }
+    for (const [sessionId, buffer] of this.feishuReplays) {
+      this.sendToSource(source, {
+        type: "host",
+        message: {
+          type: "connectors.feishuReplay",
+          sessionId,
+          running: buffer.running,
+          startedAt: buffer.startedAt,
+          durationMs: buffer.durationMs,
+          updates: buffer.updates,
+          ...(buffer.messages.length > 0 ? { messages: buffer.messages } : {}),
+        },
+      });
+      if (!buffer.running) this.scheduleFeishuCleanup(buffer);
+    }
+    this.sendToSource(source, { type: "host", message: { type: "replay.done" } });
+  }
 
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view;
@@ -374,6 +612,7 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
         this.pendingPin = undefined;
       }
       if (!firstReady) this.host.send({ type: "hello" });
+      this.replayActive(source);
       return;
     }
     if (message.type === "editor.open") {
@@ -391,6 +630,7 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
       // prompt names the window that is actually hosting this chat.
       if (message.message.type === "prompt") {
         message.message = { ...message.message, currentWindow: readEditorWindow(this.context.logUri) };
+        this.recordOutboundPrompt(message.message);
       }
       this.host.send(message.message);
       return;
@@ -851,6 +1091,7 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
       active.panel.dispose();
     }
     this.activeFilePush.dispose();
+    this.clearReplays();
     this.host.stop();
     this.terminals.dispose();
     this.outputs.dispose();

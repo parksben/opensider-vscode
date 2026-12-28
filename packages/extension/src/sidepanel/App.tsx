@@ -114,6 +114,7 @@ import {
 import { isFeishuGroupWelcomeMessage } from "./feishu-welcome";
 import { detachFeishuBinding } from "./feishu-detach";
 import { mergeFeishuAssistantMessage, mergeFeishuJournalMessages, parseFeishuStreamEvent } from "./feishu-stream";
+import { applyTurnSnapshot } from "./turn-replay";
 import { pickSelectableSessionId } from "./session-selection";
 
 /** How long the bridge may take to answer a file upload before we call it silent. */
@@ -131,6 +132,18 @@ const DRAWER_CLOSE_DELAY_MS = 300;
  * CPU 从「每字一遍」降到「每 500ms 一遍」。
  */
 const PERSIST_DEBOUNCE_MS = 500;
+/** Session-scoped messages wait for local state hydration before they are replayed. */
+const SESSION_SCOPED_TYPES: ReadonlySet<string> = new Set([
+  "update",
+  "turn.replay",
+  "turns.running",
+  "connectors.feishuReplay",
+  "replay.done",
+  "turn.end",
+  "permission",
+  "cursor",
+]);
+const MAX_DEFERRED_MESSAGES = 3000;
 /** How long to wait for a generated title before dropping the request. */
 const TITLE_REQUEST_TIMEOUT_MS = 45_000;
 
@@ -156,6 +169,9 @@ function selectableFallback(sessions: Session[]): { sessions: Session[]; selecte
 
 export function App() {
   const [hydrated, setHydrated] = useState(false);
+  const replayReadyRef = useRef(false);
+  const deferredRef = useRef<HostToExt[]>([]);
+  const replayingDeferredRef = useRef(false);
   const [hostMirrorReady, setHostMirrorReady] = useState(false);
   const loadedRef = useRef<LoadedState | null>(null);
   // 本地热缓存读完之前收到的宿主镜像先存这里：等两边都到齐再按 preferHostState 定胜负，
@@ -301,6 +317,7 @@ export function App() {
     text: string;
     attachments: AttachmentItem[];
     context?: string;
+    messageId?: string;
   }>());
   const localeRef = useRef(locale);
   const selectedModelRef = useRef(selectedModelId);
@@ -521,6 +538,11 @@ export function App() {
       sessionId,
       requestId,
       interrupt,
+      localSessionId: localId,
+      modelId: selectedModelRef.current,
+      ...(meta?.messageId ? { messageId: meta.messageId } : {}),
+      ...(meta?.userText !== undefined ? { userText: meta.userText } : {}),
+      ...(meta?.userAttachments?.length ? { userAttachments: meta.userAttachments } : {}),
       ...(steer ? { steer } : {}),
       ...(skillPrefix ? { skillPrefix } : {}),
       ...(currentFile ? { currentFile } : {}),
@@ -529,6 +551,7 @@ export function App() {
   };
 
   const tryBindCurrent = () => {
+    if (!replayReadyRef.current) return;
     if (statusRef.current !== "ready") return;
     if (bindRegistry.current.hasPendingBinds()) return;
     const list = sessionsRef.current;
@@ -607,6 +630,7 @@ export function App() {
    * 状态的沙箱能稳定复现）。所以：两条消息分支与 hydration 完成之后都调它。
    */
   const autoConnectTarget = (list: AgentInfo[] = agentsRef.current): string => {
+    if (!replayReadyRef.current) return "";
     if (!onboardingRef.current) return "";
     // 用户刚取消过：不要再自动连（这个标记由用户自己的动作解除，见 requestConnect）。
     if (skipIdleConnectRef.current) return "";
@@ -1701,6 +1725,19 @@ export function App() {
   };
 
   const handleHost = (msg: HostToExt) => {
+    if (!hydratedRef.current && SESSION_SCOPED_TYPES.has(msg.type)) {
+      if (deferredRef.current.length < MAX_DEFERRED_MESSAGES) deferredRef.current.push(msg);
+      return;
+    }
+    if (msg.type === "replay.done") {
+      replayReadyRef.current = true;
+      if (hydratedRef.current && !replayingDeferredRef.current) {
+        tryBindCurrent();
+        const target = autoConnectTarget();
+        if (target) requestConnect(target, "auto");
+      }
+      return;
+    }
     if (msg.type !== "update" && streamBatchRef.current.size) flushStreamBatch();
     if (msg.type === "sessions.command") {
       sessionCommandHandlerRef.current(msg);
@@ -1755,6 +1792,104 @@ export function App() {
     }
     if (msg.type === "connectors.daemonEvent") {
       handleConnectorDaemonEvent(msg.event, msg.payload);
+      return;
+    }
+    if (msg.type === "connectors.feishuReplay") {
+      const sessionId = msg.sessionId;
+      const groups = new Map<string, { assistantId?: string; modelId?: string; updates: Array<Record<string, unknown>> }>();
+      let usage: ReturnType<typeof usageFromUpdate>;
+      for (const item of msg.updates) {
+        const key = item.assistantId ?? "";
+        let group = groups.get(key);
+        if (!group) {
+          group = { assistantId: item.assistantId, modelId: item.modelId, updates: [] };
+          groups.set(key, group);
+        }
+        group.updates.push(item.update);
+        const parsed = usageFromUpdate(item.update);
+        if (parsed) usage = parsed;
+      }
+      setSessions((current) => {
+        let list = current;
+        let index = list.findIndex((item) => item.id === sessionId);
+        if (index < 0) {
+          const created =
+            sessionId === "feishu-main"
+              ? buildFeishuMainSession([], undefined)
+              : emptySession({
+                  id: sessionId,
+                  title: sessionId.replace(/^feishu-group-/, ""),
+                  createdAt: new Date().toISOString(),
+                  updatedAt: new Date().toISOString(),
+                });
+          list = [created, ...list];
+          index = 0;
+        }
+        const session = list[index];
+        let messages = session.messages;
+        for (const group of groups.values()) {
+          const assistantId = group.assistantId;
+          if (assistantId) {
+            const before = messages.length;
+            messages = messages.filter((item) => item.id !== assistantId);
+            if (messages.length === before) {
+              const last = messages[messages.length - 1];
+              if (last?.role === "assistant" && last.durationMs == null) messages = messages.slice(0, -1);
+            }
+          } else {
+            const last = messages[messages.length - 1];
+            if (last?.role === "assistant" && last.durationMs == null) messages = messages.slice(0, -1);
+          }
+          const modelId = group.modelId || selectedModelRef.current;
+          const modelName =
+            models.find((entry) => entry.id === modelId)?.name ||
+            (!modelId || modelId === "auto" ? "Auto" : modelId);
+          for (const update of group.updates) {
+            if (usageFromUpdate(update)) continue;
+            messages = applyAcpUpdate(messages, update, { modelId, modelName, assistantId });
+          }
+        }
+        if (!msg.running) {
+          const last = messages[messages.length - 1];
+          if (last?.role === "assistant" && last.durationMs == null) {
+            messages = [
+              ...messages.slice(0, -1),
+              { ...last, durationMs: msg.durationMs ?? 0, content: settleFinishedContent(last.content) },
+            ];
+          }
+        }
+        const updated: Session = { ...session, messages, updatedAt: new Date().toISOString() };
+        list = list.map((item, at) => (at === index ? updated : item));
+        return list;
+      });
+      if (usage) setContextUsage(usage);
+      wroteAtRef.current = Math.max(wroteAtRef.current, Date.now());
+      for (const message of msg.messages ?? []) appendFeishuJournalMessage(sessionId, message);
+      for (const group of groups.values()) {
+        if (!group.assistantId) continue;
+        if (msg.running) feishuStreamingAssistantIdsRef.current.set(group.assistantId, sessionId);
+        else feishuStreamingAssistantIdsRef.current.delete(group.assistantId);
+      }
+      if (msg.running) {
+        if (!runningIdsRef.current.has(sessionId)) {
+          const next = new Set(runningIdsRef.current);
+          next.add(sessionId);
+          syncRunning(next);
+        }
+        if (!turnStartedAt.current.has(sessionId)) {
+          turnStartedAt.current.set(sessionId, msg.startedAt ?? Date.now());
+        }
+      } else {
+        for (const [assistantId, target] of feishuStreamingAssistantIdsRef.current) {
+          if (target === sessionId) feishuStreamingAssistantIdsRef.current.delete(assistantId);
+        }
+        if (runningIdsRef.current.has(sessionId)) {
+          const next = new Set(runningIdsRef.current);
+          next.delete(sessionId);
+          syncRunning(next);
+          turnStartedAt.current.delete(sessionId);
+        }
+      }
       return;
     }
     if (msg.type === "skills") {
@@ -1992,6 +2127,11 @@ export function App() {
           false,
           skillPrefix,
           regen.attachments,
+          {
+            messageId: regen.messageId,
+            userText: regen.text,
+            userAttachments: regen.attachments,
+          },
         );
       }
       return;
@@ -2268,6 +2408,92 @@ export function App() {
       queueStreamUpdate(localId, msg.update);
       return;
     }
+    if (msg.type === "turns.running") {
+      const next = new Set(runningIdsRef.current);
+      let changed = false;
+      for (const acpId of msg.sessionIds) {
+        const localId = localIdForAcp(acpId);
+        if (localId && !next.has(localId)) {
+          next.add(localId);
+          changed = true;
+        }
+      }
+      if (changed) syncRunning(next);
+      return;
+    }
+    if (msg.type === "turn.replay") {
+      const snapshot = msg.snapshot;
+      const fallbackLocal = snapshot?.localSessionId;
+      const localId =
+        localIdForAcp(msg.sessionId) ??
+        (fallbackLocal && sessionsRef.current.some((item) => item.id === fallbackLocal)
+          ? fallbackLocal
+          : undefined);
+      if (!localId) return;
+      if (snapshot) {
+        const existing = sessionsRef.current.find((item) => item.id === localId);
+        if (!existing || existing.archivedAt) return;
+        let target = existing;
+        const bound = [...new Set([existing.acpSessionId, ...Object.values(existing.acpByProvider ?? {})].filter(Boolean) as string[])];
+        if (snapshot.localSessionId === localId && msg.sessionId && !bound.includes(msg.sessionId)) {
+          target = bindAcpSession(existing, selectedProviderRef.current, msg.sessionId);
+        } else if (bound.length > 0 && !bound.includes(msg.sessionId)) {
+          return;
+        }
+        const modelId = snapshot.modelId || selectedModelRef.current;
+        const modelName =
+          models.find((item) => item.id === modelId)?.name ||
+          (!modelId || modelId === "auto" ? "Auto" : modelId);
+        const applied = applyTurnSnapshot(target.messages, msg.updates, snapshot, { modelId, modelName });
+        const updated: Session = {
+          ...target,
+          messages: applied.messages,
+          updatedAt: new Date().toISOString(),
+        };
+        const nextSessions = sessionsRef.current.map((item) => (item.id === localId ? updated : item));
+        sessionsRef.current = nextSessions;
+        setSessions(nextSessions);
+        if (applied.usage) setContextUsage(applied.usage);
+        wroteAtRef.current = Math.max(wroteAtRef.current, Date.now());
+        if (snapshot.running) {
+          if (!runningIdsRef.current.has(localId)) {
+            const next = new Set(runningIdsRef.current);
+            next.add(localId);
+            syncRunning(next);
+          }
+          if (!turnStartedAt.current.has(localId)) {
+            turnStartedAt.current.set(localId, snapshot.startedAt ?? Date.now());
+          }
+        } else if (runningIdsRef.current.has(localId)) {
+          const next = new Set(runningIdsRef.current);
+          next.delete(localId);
+          syncRunning(next);
+          turnStartedAt.current.delete(localId);
+        }
+        for (const item of msg.messages ?? []) handleHostRef.current(item);
+        return;
+      }
+      const modelId = selectedModelRef.current;
+      const modelName =
+        models.find((item) => item.id === modelId)?.name ||
+        (!modelId || modelId === "auto" ? "Auto" : modelId);
+      let usage: ReturnType<typeof usageFromUpdate>;
+      for (const item of msg.updates) {
+        const parsed = usageFromUpdate(item.update);
+        if (parsed) usage = parsed;
+      }
+      updateSessionMessages(localId, (current) => {
+        let next = current;
+        for (const item of msg.updates) {
+          if (usageFromUpdate(item.update)) continue;
+          next = applyAcpUpdate(next, item.update, { modelId, modelName });
+        }
+        return next;
+      });
+      if (usage) setContextUsage(usage);
+      for (const item of msg.messages ?? []) handleHostRef.current(item);
+      return;
+    }
     if (msg.type === "turn.end") {
       const localId = localIdForAcp(msg.sessionId);
       if (!localId) return;
@@ -2475,6 +2701,19 @@ export function App() {
       setHydrated(true);
     });
   }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    const deferred = deferredRef.current;
+    if (deferred.length === 0) return;
+    deferredRef.current = [];
+    replayingDeferredRef.current = true;
+    try {
+      for (const msg of deferred) handleHostRef.current(msg);
+    } finally {
+      replayingDeferredRef.current = false;
+    }
+  }, [hydrated]);
 
   useLayoutEffect(() => {
     applyLocale(locale);
@@ -2783,6 +3022,18 @@ export function App() {
     if (hydrated) tryBindCurrent();
   }, [hydrated, selectedId]);
 
+  useEffect(() => {
+    if (!hydrated || replayReadyRef.current) return;
+    const timer = window.setTimeout(() => {
+      if (replayReadyRef.current) return;
+      replayReadyRef.current = true;
+      tryBindCurrent();
+      const target = autoConnectTarget();
+      if (target) requestConnect(target, "auto");
+    }, 5_000);
+    return () => window.clearTimeout(timer);
+  }, [hydrated]);
+
   // 更新弹窗节流：读取上次自动弹窗时间，并处理加载期间挂起的 announce。
   useEffect(() => {
     let cancelled = false;
@@ -2965,7 +3216,7 @@ export function App() {
     if (!running || (!options.steer && !options.interrupt)) beginTurn(localId);
     setError(undefined);
     if (!session?.acpSessionId) {
-      pendingRegen.current.set(localId, { text, attachments, context });
+      pendingRegen.current.set(localId, { text, attachments, context, messageId: user.id });
       if (!bindRegistry.current.hasLocal(localId)) requestSession("new", localId);
       return;
     }
@@ -3618,11 +3869,12 @@ export function App() {
     }
     const locale = localeRef.current;
     const prompt = connectorSetupPrompt(view.id, displayName, locale, options);
+    const initialMessage = createUserMessage(prompt);
     const created = emptySession({
       title: `${t(locale, "connectorsAgentSetupSessionTitle")} · ${displayName}`,
-      messages: [createUserMessage(prompt)],
+      messages: [initialMessage],
     });
-    pendingRegen.current.set(created.id, { text: prompt, attachments: [] });
+    pendingRegen.current.set(created.id, { text: prompt, attachments: [], messageId: initialMessage.id });
     setSessions((current) => [
       ...current.filter((session) => session.feishuMain),
       created,
@@ -3888,6 +4140,7 @@ export function App() {
       text: textOf(user.content),
       attachments: user.attachments ?? [],
       context: prior.length > 0 ? buildForkContext(prior) : undefined,
+      messageId: user.id,
     });
     patchSession(source.id, (session) => ({
       ...session,
