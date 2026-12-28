@@ -315,3 +315,10 @@
 - **Show live process for Feishu tasks in the plugin UI**: The "Feishu · Main chat" session and sessions driven by Feishu group messages must show reasoning, tool calls, and streamed answer text in the plugin session UI like regular sessions instead of only the final answer; Feishu reply cards still send only the final result without process.
 - **Merge process and final reply without duplicate bubbles**: Streamed process and the final journal reply merge into one assistant message; local UI persistence keeps the process, while the journal still stores only the final reply so clearing local UI state can still restore the final conclusion from the journal.
 - **Use the official Meegle icon**: Replace the Feishu Project (Meegle) connector icon with the official `20251121-114942.png` from the Meegle site (no matching SVG was found; the PNG is bundled locally), keeping the existing `size` dimensions and layout alignment unchanged.
+
+## Preserve running turns and drafts when switching panels (2026-12-28 continued)
+
+- **Switching between sidebar and detached window must not interrupt a running session/task**: A turn already in progress must keep running; opening the detached webview or returning to the sidebar must not rebind it to a new session, reconnect/restart the Agent, or drop output.
+- **Refresh restores in-progress content and running state**: Refreshing the sidebar or detached webview mid-turn must restore the user message, reasoning, tool calls and streamed text already produced, keep the composer in the running state (Stop button), and keep appending later output until the turn settles. A finished last turn must also be restorable after refresh.
+- **Feishu tasks recover too**: Feishu main-session and group-triggered tasks restore their streamed process and running state after a panel switch/refresh and continue receiving updates.
+- **Composer draft survives**: Unsent composer text and attachments must survive sidebar/detached switching and refresh; sending or clearing removes the draft.
