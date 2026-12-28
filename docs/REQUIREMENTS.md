@@ -322,3 +322,9 @@
 - **Refresh restores in-progress content and running state**: Refreshing the sidebar or detached webview mid-turn must restore the user message, reasoning, tool calls and streamed text already produced, keep the composer in the running state (Stop button), and keep appending later output until the turn settles. A finished last turn must also be restorable after refresh.
 - **Feishu tasks recover too**: Feishu main-session and group-triggered tasks restore their streamed process and running state after a panel switch/refresh and continue receiving updates.
 - **Composer draft survives**: Unsent composer text and attachments must survive sidebar/detached switching and refresh; sending or clearing removes the draft.
+
+## Feishu main session model options (effort) sync (2026-12-28 continued)
+
+- **Show and persist model config options in "Feishu · Main chat"**: The Feishu main session has no ACP session id, but model-specific session config options for the selected model (such as OpenCode `deepseek/deepseek-flash`'s `thought_level` / effort option) must be shown, remembered, and applied like in regular sessions instead of being hidden because the runtime stayed on the default model.
+- **Apply options to Feishu tasks**: Model config option values selected in the Feishu main session (such as effort) must sync with the main-session config to the connector daemon and be applied to the corresponding ACP session when a Feishu main-session task runs, without changing per-model memory for regular sessions.
+- **Do not hijack other sessions**: Resolving model config options for the Feishu main session must never modify a running or idle ACP session bound to a regular session; use an unbound session or an independent probe when needed, and refresh option definitions promptly after a model switch.
