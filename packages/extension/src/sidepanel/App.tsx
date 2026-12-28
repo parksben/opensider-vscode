@@ -45,7 +45,6 @@ import { ConnectorsPage, type ConnectorsData } from "./components/ConnectorsPage
 import { FeishuGroupsPage } from "./components/FeishuGroupsPage";
 import { Header } from "./components/Header";
 import { NavRail } from "./components/NavRail";
-import { NoticeDialog } from "./components/NoticeDialog";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { UninstallDialog } from "./components/UninstallDialog";
 import { COMPOSER_ACTION_FLAT_PX, ICON_ONLY_MAIN_PX, MODEL_NARROW_MAIN_PX } from "./layout";
@@ -202,9 +201,6 @@ export function App() {
   const sessionCommandHandlerRef = useRef<(msg: Extract<HostToExt, { type: "sessions.command" }>) => void>(() => undefined);
   const feishuCreatingRef = useRef<Set<string>>(new Set());
   const [feishuCreatingIds, setFeishuCreatingIds] = useState<ReadonlySet<string>>(() => new Set());
-  const [feishuChatNotice, setFeishuChatNotice] = useState<{ kind: "group" | "main"; name: string } | null>(
-    null,
-  );
   const agentPendingRef = useRef(new Map<string, (msg: HostToExt) => void>());
   const [drawerPinned, setDrawerPinned] = useState(panelDetached);
   const [drawerOverlayOpen, setDrawerOverlayOpen] = useState(false);
@@ -4089,8 +4085,6 @@ export function App() {
       openExternalUrl(
         `https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(mainChatId)}`,
       );
-      const botName = connectors.daemon?.feishu?.botName?.trim() || "OpenSider";
-      setFeishuChatNotice({ kind: "main", name: botName });
       return;
     }
     if (feishuCreatingRef.current.has(sessionId)) return;
@@ -4111,21 +4105,24 @@ export function App() {
         acpSessionId,
         acpSessionProvider: providerId,
         origin: "session",
-      })) as { appLink?: string; chatId?: string; name?: string } | undefined;
-      const resolvedName = data?.name?.trim() || binding?.name?.trim() || groupName;
+      })) as { appLink?: string; chatId?: string } | undefined;
       const url =
         data?.appLink ||
         (data?.chatId
           ? `https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(data.chatId)}`
-          : "");
-      if (url) openExternalUrl(url);
-      setFeishuChatNotice({ kind: "group", name: resolvedName });
+          : binding
+            ? `https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(binding.chatId)}`
+            : "");
+      if (url) {
+        openExternalUrl(url);
+      } else {
+        setError(t(localeRef.current, "connectorsGroupCreateFailed"));
+      }
     } catch (err) {
       if (binding) {
         openExternalUrl(
           `https://applink.feishu.cn/client/chat/open?openChatId=${encodeURIComponent(binding.chatId)}`,
         );
-        setFeishuChatNotice({ kind: "group", name: binding.name?.trim() || groupName });
       } else {
         setError(err instanceof Error ? err.message : t(localeRef.current, "connectorsGroupCreateFailed"));
       }
@@ -4566,20 +4563,6 @@ export function App() {
       ) : null}
       {uninstallOpen ? (
         <UninstallDialog locale={locale} onClose={() => setUninstallOpen(false)} />
-      ) : null}
-      {feishuChatNotice ? (
-        <NoticeDialog
-          locale={locale}
-          title={t(locale, "connectorsFeishuChatNoticeTitle")}
-          message={t(
-            locale,
-            feishuChatNotice.kind === "main"
-              ? "connectorsFeishuMainChatNoticeMessage"
-              : "connectorsFeishuChatNoticeMessage",
-          ).replace("{name}", feishuChatNotice.name)}
-          closeLabel={t(locale, "connectorsFeishuChatNoticeClose")}
-          onClose={() => setFeishuChatNotice(null)}
-        />
       ) : null}
       <AutomationModal
         locale={locale}
