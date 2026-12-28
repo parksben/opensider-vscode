@@ -116,7 +116,7 @@ function mergeToolContent(previous: unknown, next: unknown): unknown {
 export function applyAcpUpdate(
   messages: ChatMessage[],
   update: Record<string, unknown>,
-  model?: { modelId?: string; modelName?: string },
+  model?: { modelId?: string; modelName?: string; assistantId?: string },
 ): ChatMessage[] {
   const kind = String(update.sessionUpdate ?? "");
 
@@ -127,7 +127,7 @@ export function applyAcpUpdate(
   if (kind === "agent_message_chunk") {
     const text = visibleAcpText(update);
     if (!text) return messages;
-    const next = lastAssistant(messages, model);
+    const next = lastAssistant(messages, model, model?.assistantId);
     const message = next.messages[next.index];
     const updated = { ...message, content: appendText(message.content, "text", text) };
     next.messages[next.index] = updated;
@@ -137,7 +137,7 @@ export function applyAcpUpdate(
   if (kind === "agent_thought_chunk") {
     const text = visibleAcpText(update);
     if (!text) return messages;
-    const next = lastAssistant(messages, model);
+    const next = lastAssistant(messages, model, model?.assistantId);
     const message = next.messages[next.index];
     const updated = { ...message, content: appendText(message.content, "reasoning", text) };
     next.messages[next.index] = updated;
@@ -158,7 +158,7 @@ export function applyAcpUpdate(
       kind: update.kind ? String(update.kind) : undefined,
       terminalId: terminalIdOf(update),
     });
-    const next = lastAssistant(messages, model);
+    const next = lastAssistant(messages, model, model?.assistantId);
     const message = next.messages[next.index];
     next.messages[next.index] = { ...message, content: [...message.content, tool] };
     return next.messages;
