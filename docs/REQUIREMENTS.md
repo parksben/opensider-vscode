@@ -296,6 +296,11 @@
 - **Convert the group to an external group and preserve response settings**: The binding is converted in place to an `external` binding (`sessionId = feishu-group-<chatId>`), preserving group metadata and the "Respond to @all" / "Respond to other users" settings. The group stays visible in Group chat settings, both settings remain editable, and later group messages follow the external-group session flow.
 - **Clear the deleted session journal to prevent reattachment**: Remove the deleted session's Feishu journal so group sync's repair logic cannot reattach the external binding to the deleted session or carry old session context into future group messages.
 
+## Feishu main session is not renameable (2026-12-28 continued)
+
+- **No rename entry in the session list**: Hovering the "Feishu · Main chat" session row must not show a rename pencil button; its title always displays the localized default "Feishu · Main chat" / 「飞书 · 主会话」, ignoring and clearing any previously persisted custom title.
+- **Block the rename path end to end**: `renameSession` ignores `feishuMain`, and the Agent session update command continues to reject the main session; all other main-session interactions (chat, checkpoint restore, fork, stop, queue) stay unchanged.
+
 ## Feishu chat button spinner and remove success notice dialog (2026-12-28 continued)
 
 - **Use a standard loading spinner while pending**: While the composer's "Chat in Feishu" button is creating/binding a group chat, replace the spinning Feishu logo with the standard lucide `LoaderCircle` + `animate-spin` spinner used elsewhere; keep the button disabled to prevent duplicate actions and keep the layout unchanged.
