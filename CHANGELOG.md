@@ -2,6 +2,11 @@
 
 [中文](https://github.com/parksben/opensider-vscode/blob/main/CHANGELOG.zh-CN.md)
 
+## 0.6.1
+
+Fix Feishu connector state and main-session Agent/model sync after setup, show Group chat settings only when Feishu is connected, and convert a session's bound Feishu group into an external group (preserving response settings) when the session is deleted.
+Polish the chat and settings UI: use a standard loading spinner for the Feishu chat button, remove the redundant success dialog after opening Feishu, skip archived sessions when selection falls back, and refine Feishu copy, the model picker icon, and permission descriptions.
+
 ## 0.6.0
 
 Refresh scheduled tasks and quick commands with filterable lists, sticky toolbars, last-run/last-used status, anchored confirmations, and a dedicated run-history page.
