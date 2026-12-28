@@ -41,6 +41,7 @@ import {
   type DroppedFile,
 } from "../file-drop";
 import { stripEnvPrompt, textOf, type AgentMode } from "../persist";
+import { readComposerDraft, writeComposerDraft } from "../composer-draft";
 import { useRipple } from "../useRipple";
 import type { QueuedMessage } from "../queued-message";
 import { AttachMenu } from "./AttachMenu";
@@ -239,8 +240,8 @@ export function ChatPane({
   // `model_config` 放进模型菜单里——工具栏这一行已经挤不下更多钮了。
   const thoughtLevel = (agentOptions ?? []).find((option) => option.category === "thought_level");
   const modelConfigOptions = (agentOptions ?? []).filter((option) => option.category === "model_config");
-  const [draft, setDraft] = useState("");
-  const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
+  const [draft, setDraft] = useState(() => readComposerDraft()?.text ?? "");
+  const [attachments, setAttachments] = useState<AttachmentItem[]>(() => readComposerDraft()?.attachments ?? []);
 
   useEffect(() => {
     const toItem = (raw: {
@@ -353,6 +354,10 @@ export function ChatPane({
   onEditingQueuedRef.current = onEditingQueued;
   const label = (key: Parameters<typeof t>[1]) => t(locale, key);
   const canSend = Boolean(composerHasContent(draft) || attachments.length);
+
+  useEffect(() => {
+    writeComposerDraft(draft, attachments);
+  }, [draft, attachments]);
   const locking = pickingFiles || savingPaste;
   const busy = locking;
 
