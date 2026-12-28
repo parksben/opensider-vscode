@@ -95,6 +95,7 @@ func (h *Host) connectorDaemonLoop(ctx context.Context) {
 				h.setConnectorDaemonStatus(data)
 			}
 		}
+		h.sendConnectorsState()
 		select {
 		case <-ctx.Done():
 			client.Close()
@@ -592,6 +593,7 @@ func (h *Host) afterFeishuChanged() {
 	if raw, err := h.connectorDaemonCall("feishu.reload", nil, 10*time.Second); err == nil {
 		_ = raw
 	}
+	h.syncConnectorMainConfig(nil)
 	h.sendConnectorsState()
 }
 
