@@ -284,3 +284,8 @@
 - **Show entries and buttons right after setup completes**: Whether Feishu is connected from the Connectors page or by the built-in "Set up & connect" Agent session, the right-rail Group chat settings entry (with its divider) and the composer's Feishu chat button must appear immediately without refreshing the panel.
 - **Use the currently selected Agent and model for the first message**: The Feishu main session (including messages sent directly from Feishu) must use OpenSider's selected provider/model instead of falling back to OpenCode's default free model, which can error and leave the first message stuck thinking.
 - **Do not lose main-session config sync during daemon startup**: Provider/model/workdir values sent while the connector daemon is starting must still be written and persisted to the Feishu main session state.
+
+## Avoid archived sessions when falling back selection (2026-12-28 continued)
+
+- **Do not fall back to archived sessions after Feishu toggle or session removal**: When the selected virtual Feishu main session is removed because the Feishu connector was disabled, or when the selected session is deleted/cleared and selection has to move, the fallback must be a session that can actually be opened. Archived sessions keep only metadata in panel state (`messages: []`, `archivedAt` set), so selecting one shows the empty-chat hint even though its transcript is still on disk.
+- **Self-heal archived selection state**: If persisted or runtime state points selection at an archived session, move selection to the first non-archived session; when no selectable session remains, create a fresh empty session so the conversation area never gets stuck on a misleading empty state.
