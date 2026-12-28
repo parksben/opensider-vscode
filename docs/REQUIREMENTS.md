@@ -273,3 +273,8 @@
 - **Feishu group empty-state copy**: When Group chat settings has no bound group chats, show the updated Chinese copy pointing to the 「飞书聊天」 action at the bottom of the conversation composer; align the English copy with the composer's "Chat in Feishu" action.
 - **Model selector icon**: Replace the conversation composer model selector's `Cpu` icon with the more fitting lucide `BrainCircuit` icon.
 - **Permission row descriptions without trailing periods**: Remove trailing sentence periods from every system permission row description (granted and needs-action, zh/en, all platforms); keep the bottom note paragraph punctuation unchanged.
+
+## Show the Feishu groups rail entry only when Feishu is connected (2026-12-28 continued)
+
+- **Entry and divider follow connection state**: Show the right rail's "Group chat settings" entry and the divider above it only when the Feishu connector is configured and enabled; when disconnected or disabled they are not rendered and take no rail space.
+- **Fallback from stale page state**: If the persisted active tab is "Group chat settings" but the Feishu connector is not connected/enabled, switch back to the "Connectors" tab once connector state resolves so the user is not left on a page with no visible entry.
