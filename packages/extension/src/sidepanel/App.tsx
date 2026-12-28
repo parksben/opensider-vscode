@@ -113,6 +113,7 @@ import {
   type Session,
 } from "./persist";
 import { isFeishuGroupWelcomeMessage } from "./feishu-welcome";
+import { pickSelectableSessionId } from "./session-selection";
 
 /** How long the bridge may take to answer a file upload before we call it silent. */
 const HOST_FILE_TIMEOUT_MS = 20_000;
@@ -140,6 +141,13 @@ type TitleRequest = {
 
 function formatTitleText(text: string): string {
   return displayMentionText(stripEnvPrompt(text)).trim();
+}
+
+function selectableFallback(sessions: Session[]): { sessions: Session[]; selectedId: string } {
+  const selectedId = pickSelectableSessionId(sessions);
+  if (selectedId) return { sessions, selectedId };
+  const created = emptySession();
+  return { sessions: [...sessions, created], selectedId: created.id };
 }
 
 export function App() {
@@ -424,10 +432,9 @@ export function App() {
   };
 
   const applyLoaded = (state: LoadedState) => {
-    const nextSessions = state.sessions.length > 0 ? state.sessions : [emptySession()];
-    const nextSelectedId = nextSessions.some((session) => session.id === state.selectedId)
-      ? state.selectedId
-      : nextSessions[0].id;
+    const fallback = selectableFallback(state.sessions.length > 0 ? state.sessions : [emptySession()]);
+    const nextSessions = fallback.sessions;
+    const nextSelectedId = pickSelectableSessionId(nextSessions, state.selectedId);
     applyLocale(state.locale);
     setLocale(state.locale);
     applyThemePreference(state.theme);
@@ -524,7 +531,7 @@ export function App() {
     const list = sessionsRef.current;
     const id = selectedIdRef.current || list[0]?.id;
     const session = list.find((item) => item.id === id);
-    if (!session || session.feishuMain) return;
+    if (!session || session.feishuMain || session.archivedAt) return;
     if (runningIdsRef.current.has(session.id)) return;
     const providerId = selectedProviderRef.current;
     const acpId = boundAcpId(session, providerId);
@@ -787,10 +794,16 @@ export function App() {
     return () => window.removeEventListener(DETACH_EVENT, onDetach);
   }, []);
 
-  const selected = useMemo(
-    () => sessions.find((session) => session.id === selectedId) ?? sessions[0],
-    [sessions, selectedId],
-  );
+  const selected = useMemo(() => {
+    const current = sessions.find((session) => session.id === selectedId);
+    if (current && !current.archivedAt) return current;
+    return sessions.find((session) => !session.archivedAt) ?? sessions[0];
+  }, [sessions, selectedId]);
+
+  useEffect(() => {
+    if (!hydrated || !selected || selected.id === selectedId) return;
+    setSelectedId(selected.id);
+  }, [hydrated, selected, selectedId]);
 
   const selectedAgent = agents.find((agent) => agent.id === selectedProviderId);
   const steerAvailable = selectedAgent?.caps.steer === true;
@@ -1479,10 +1492,11 @@ export function App() {
         list = [main, ...list.filter((item) => item.id !== "feishu-main")];
       } else if (list.some((item) => item.id === "feishu-main")) {
         list = list.filter((item) => item.id !== "feishu-main");
-        if (list.length === 0) list = [emptySession()];
+        const fallback = selectableFallback(list);
+        list = fallback.sessions;
         if (selectedIdRef.current === "feishu-main") {
-          const fallback = list[0]?.id ?? "";
-          queueMicrotask(() => setSelectedId(fallback));
+          const target = fallback.selectedId;
+          queueMicrotask(() => setSelectedId(target));
         }
       }
       return list;
@@ -1645,10 +1659,12 @@ export function App() {
       );
       if (data.clearSession === true && sessionId && sessionId !== "feishu-main") {
         setSessions((current) => {
-          const next = current.filter((item) => item.id !== sessionId);
-          if (next.length === 0) return [emptySession()];
-          if (selectedIdRef.current === sessionId) queueMicrotask(() => setSelectedId(next[0].id));
-          return next;
+          const fallback = selectableFallback(current.filter((item) => item.id !== sessionId));
+          if (selectedIdRef.current === sessionId) {
+            const target = fallback.selectedId;
+            queueMicrotask(() => setSelectedId(target));
+          }
+          return fallback.sessions;
         });
       }
     }
@@ -3524,18 +3540,19 @@ export function App() {
     // tombstone is what stops its next mirror from handing the session back.
     setDeletedSessions((current) => ({ ...current, [id]: new Date().toISOString() }));
     const remaining = sessionsRef.current.filter((session) => session.id !== id);
-    if (remaining.some((session) => !session.feishuMain)) {
+    const next = remaining.find((session) => !session.feishuMain && !session.archivedAt);
+    if (next) {
       sessionsRef.current = remaining;
       setSessions(remaining);
-      if (selectedIdRef.current === id) {
-        const next = remaining.find((session) => !session.feishuMain);
-        if (next) switchSession(next.id);
-      }
+      if (selectedIdRef.current === id) switchSession(next.id);
       return;
     }
     const created = emptySession();
-    const main = remaining.find((session) => session.feishuMain);
-    const nextSessions = main ? [main, created] : [created];
+    const nextSessions = [
+      ...remaining.filter((session) => session.feishuMain),
+      created,
+      ...remaining.filter((session) => !session.feishuMain),
+    ];
     sessionsRef.current = nextSessions;
     setSessions(nextSessions);
     setSelectedId(created.id);
