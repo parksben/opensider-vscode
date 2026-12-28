@@ -295,3 +295,8 @@
 - **Session deletion unbinds without dissolving the Feishu group**: Deleting a session with a bound Feishu group must not call the dissolve API; the group and bot remain in Feishu.
 - **Convert the group to an external group and preserve response settings**: The binding is converted in place to an `external` binding (`sessionId = feishu-group-<chatId>`), preserving group metadata and the "Respond to @all" / "Respond to other users" settings. The group stays visible in Group chat settings, both settings remain editable, and later group messages follow the external-group session flow.
 - **Clear the deleted session journal to prevent reattachment**: Remove the deleted session's Feishu journal so group sync's repair logic cannot reattach the external binding to the deleted session or carry old session context into future group messages.
+
+## Feishu chat button spinner and remove success notice dialog (2026-12-28 continued)
+
+- **Use a standard loading spinner while pending**: While the composer's "Chat in Feishu" button is creating/binding a group chat, replace the spinning Feishu logo with the standard lucide `LoaderCircle` + `animate-spin` spinner used elsewhere; keep the button disabled to prevent duplicate actions and keep the layout unchanged.
+- **No in-app success notice after opening Feishu**: After clicking "Chat in Feishu" successfully opens the Feishu applink (regular session group create/reuse or main-session direct chat), do not show the in-app notice modal; the Feishu page itself explains the next step. Keep the existing error message when creation fails and there is no existing binding to fall back to.
