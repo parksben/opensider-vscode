@@ -278,3 +278,9 @@
 
 - **Entry and divider follow connection state**: Show the right rail's "Group chat settings" entry and the divider above it only when the Feishu connector is configured and enabled; when disconnected or disabled they are not rendered and take no rail space.
 - **Fallback from stale page state**: If the persisted active tab is "Group chat settings" but the Feishu connector is not connected/enabled, switch back to the "Connectors" tab once connector state resolves so the user is not left on a page with no visible entry.
+
+## Sync Feishu connection state and main-session model config (2026-12-28 continued)
+
+- **Show entries and buttons right after setup completes**: Whether Feishu is connected from the Connectors page or by the built-in "Set up & connect" Agent session, the right-rail Group chat settings entry (with its divider) and the composer's Feishu chat button must appear immediately without refreshing the panel.
+- **Use the currently selected Agent and model for the first message**: The Feishu main session (including messages sent directly from Feishu) must use OpenSider's selected provider/model instead of falling back to OpenCode's default free model, which can error and leave the first message stuck thinking.
+- **Do not lose main-session config sync during daemon startup**: Provider/model/workdir values sent while the connector daemon is starting must still be written and persisted to the Feishu main session state.
