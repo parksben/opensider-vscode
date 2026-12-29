@@ -328,3 +328,27 @@
 - **Show and persist model config options in "Feishu · Main chat"**: The Feishu main session has no ACP session id, but model-specific session config options for the selected model (such as OpenCode `deepseek/deepseek-flash`'s `thought_level` / effort option) must be shown, remembered, and applied like in regular sessions instead of being hidden because the runtime stayed on the default model.
 - **Apply options to Feishu tasks**: Model config option values selected in the Feishu main session (such as effort) must sync with the main-session config to the connector daemon and be applied to the corresponding ACP session when a Feishu main-session task runs, without changing per-model memory for regular sessions.
 - **Do not hijack other sessions**: Resolving model config options for the Feishu main session must never modify a running or idle ACP session bound to a regular session; use an unbound session or an independent probe when needed, and refresh option definitions promptly after a model switch.
+
+## Auto-push UI-origin replies to Feishu with a user-message block (2026-12-28 continued)
+
+- **Auto-push conclusions for UI-originated messages**: For the Feishu main session and OpenSider-created/bound Feishu group chats, when a user message is sent from the OpenSider plugin UI, automatically push the Agent's final conclusion to the corresponding Feishu chat after the turn finishes.
+- **Distinct colored user-message block**: The pushed card shows the user message in an independent colored block (prefix copy: `用户消息：`) visually distinct from Feishu native quote/reply styling, with the conclusion below; long text must be escaped/truncated without breaking the card payload.
+- **Push failures and cancellation too**: Cover normal, failed, and cancelled/stopped outcomes with short fallback text (for example `已停止本轮执行`, `执行失败：…`, `（没有返回内容）`); skip internal interrupted replacement turns.
+- **Remove the manual push button**: Remove the hover "push this message to Feishu chat" action, its pending/pushed state and related i18n keys; remove or leave the old `feishu.pushMessage` path without UI callers.
+- **Only OpenSider-created groups**: Regular-session auto-push applies only to OpenSider-created/bound groups (binding origin session/bridge); external groups and Feishu-originated messages keep existing behavior and never receive duplicate cards.
+- **Background continuity**: When browser/VS Code is closed, Feishu-origin chat and tasks still run in the independent connector daemon as long as the Feishu connector is enabled/configured and its OS daemon service is running; UI-origin auto-push does not alter the daemon-only path.
+
+## Per-session Agent / LLM / effort switching with next-turn activation (2026-12-28 continued)
+
+- **Independent Agent per session**: Regular sessions, the Feishu main session, and Feishu group-bound sessions each keep their own Agent/model/effort configuration; switching the selected session's Agent never affects other running or idle sessions.
+- **Immediate UI state, untouched active turn**: Both direct UI controls and natural-language Agent requests update the UI selection immediately; the currently running turn keeps its original Agent/model/effort, labels, and cancel target, and the new selection applies only to subsequent turns.
+- **Natural-language switching**: The Agent can inspect and request a switch through new session config/switch CLI commands; after success it briefly explains the change and that it takes effect next turn without claiming the current turn uses it.
+- **Non-blocking switching**: Remove the blocking "running task, confirm before switching Agent" modal and interrupt-all logic; switching is always non-blocking, latest action wins, and failed validation/connection keeps or rolls back to the previous working configuration with an error.
+- **Feishu switching stays daemon-owned**: Feishu main/group session switches are watched and persisted by the connector daemon so they work while browser/VS Code is closed; on panel reconnect UI hydrates from persisted daemon state.
+- **Background continuity**: With the Feishu connector enabled/configured, its independent OS service (browser `com.opensider.connectors` / VS Code `com.opensider.vscode.connectors`) keeps consuming Feishu events, running tasks, and sending cards after plugin processes close; Agent switching uses the daemon-owned control channel and never depends on Host/panel.
+
+## Resizable task-detail split (2026-12-28 continued)
+
+- **Draggable divider**: The split between the run-history list and result pane on the task detail page is draggable and persists the chosen width.
+- **Sensible bounds**: Minimum left width ~140px and minimum right width ~200px; narrow panels clamp to available width so both panes remain usable.
+- **Interaction feedback**: Hover highlights the divider, dragging thickens/highlights it, and release restores the idle/hover style; set a column-resize cursor and disable text selection while dragging, consistent with the session drawer resize. Support keyboard arrow adjustment and accessible separator semantics.
