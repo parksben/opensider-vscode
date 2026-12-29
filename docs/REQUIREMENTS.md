@@ -375,3 +375,12 @@
 ## Composer popup stacking
 
 - Composer menus must appear above both pinned and overlay session lists. Closing a menu restores the normal composer/list stacking without changing copy or interaction.
+
+## Native Feishu quote and custom connector emoji
+
+- UI-origin Feishu replies use a native Markdown quote with the blue user-message prefix and no simulated column or extra padding. Multiline user text stays quoted.
+- Custom connectors use selectable emoji icons, defaulting to 🔌. Creation and editing expose an Icon / 图标 selector with 🔌, 🧩, 🛠️, ⚙️, 🤖, 📡, 🌐, 📦, 🗂️, 💡; built-in icons remain unchanged and legacy custom icons fall back to 🔌.
+
+## Run-history divider hover width
+
+- Hover and keyboard focus highlight the divider while keeping its width at 1px. Only active pointer dragging thickens it; release restores 1px.
