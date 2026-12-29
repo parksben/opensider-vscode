@@ -348,6 +348,7 @@ const copy = {
     restoreSession: "Restore",
     archiveRestoreFailed: "Could not load this archive. The transcript file may be missing.",
     resizeSessionSidebar: "Resize sessions",
+    resizeRunHistory: "Resize run history",
     rename: "Rename",
     // The active-file chip in the attachment row (see ActiveFileChip).
     activeFileShared: "Agent can see this file",
@@ -710,6 +711,7 @@ const copy = {
     restoreSession: "恢复",
     archiveRestoreFailed: "无法读取这个归档，转录文件可能已丢失。",
     resizeSessionSidebar: "调整会话栏宽度",
+    resizeRunHistory: "调整执行记录宽度",
     rename: "重命名",
     activeFileShared: "Agent 能看到这个文件",
     activeFileHidden: "已对 Agent 隐藏",
