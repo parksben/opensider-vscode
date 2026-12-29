@@ -56,6 +56,8 @@ export type StoredMessage = {
 };
 
 export type Session = {
+  retiredAcpIds?: string[];
+  historyRevision?: number;
   id: string;
   /** Virtual top session backed by the Feishu connector daemon. */
   feishuMain?: boolean;

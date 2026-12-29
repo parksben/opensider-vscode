@@ -270,6 +270,7 @@ export type ConnectorView = {
 };
 
 export type FeishuBinding = {
+  historyRevision?: number;
   chatId: string;
   name: string;
   sessionId: string;
@@ -294,6 +295,7 @@ export type FeishuBinding = {
 };
 
 export type FeishuState = {
+  mainHistoryRevision?: number;
   ownerOpenId?: string;
   ownerName?: string;
   mainChatId?: string;
@@ -663,6 +665,7 @@ export type TurnReplaySnapshot = {
 };
 
 export type FeishuReplayUpdate = {
+  revision?: number;
   assistantId?: string;
   modelId?: string;
   update: Record<string, unknown>;
@@ -709,6 +712,7 @@ export type HostToExt =
   | { type: "turns.running"; sessionIds: string[] }
   | {
       type: "connectors.feishuReplay";
+      revision?: number;
       sessionId: string;
       running: boolean;
       startedAt?: number;

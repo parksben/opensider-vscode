@@ -229,6 +229,7 @@ type TurnReplayBuffer = {
 };
 
 type FeishuReplayBuffer = {
+  revision?: number;
   sessionId: string;
   running: boolean;
   startedAt: number;
@@ -388,6 +389,12 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
     const data = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
     const sessionId = typeof data.sessionId === "string" ? data.sessionId : "";
     if (!sessionId) return;
+  if (event === "feishu.historyReset") {
+    const previous=this.feishuReplays.get(sessionId);
+    if (previous?.cleanupTimer) clearTimeout(previous.cleanupTimer);
+    this.feishuReplays.delete(sessionId);
+    return;
+  }
     if (event === "feishu.busy") {
       if (data.busy === true) {
         const previous = this.feishuReplays.get(sessionId);
@@ -396,6 +403,7 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
           sessionId,
           running: true,
           startedAt: Date.now(),
+          revision: typeof data.revision === "number" ? data.revision : 0,
           updates: [],
           messages: [],
           bytes: 0,
@@ -479,6 +487,7 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
         type: "host",
         message: {
           type: "connectors.feishuReplay",
+      revision: buffer.revision,
           sessionId,
           running: buffer.running,
           startedAt: buffer.startedAt,
