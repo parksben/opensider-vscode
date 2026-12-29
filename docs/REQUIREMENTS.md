@@ -365,3 +365,9 @@
 - **Emoji title prefix**: Scheduled-task result cards no longer use the text prefix `定时任务：`; the title is `⏰ <task name>`.
 - **Structured header**: The card body starts with four fixed lines for schedule, run start time, run duration, and status, followed by the conclusion/error body and `打开 OpenSider 查看完整结果。`.
 - **Readable schedule**: Common cron expressions render in natural Chinese (`每天 09:00`, `每隔 15 分钟`, `每周一至周五 08:00`, `每月 15 日 10:05`); one-time tasks render `仅一次 · YYYY-MM-DD HH:mm`; complex expressions fall back to the original cron. Start time uses local `YYYY-MM-DD HH:mm:ss`; duration shows one decimal second under a minute and minutes/seconds or hours/minutes/seconds above.
+
+## Hermes switch stuck at 2/6 starting process fix (2026-12-29 continued)
+
+- **Hermes connect no longer stalls at the starting step**: Local Hermes ACP itself completes `initialize` in about 2 seconds on this machine (v1.1.2, local plugin loading), while the stall came from OpenSider synchronously scanning all of `~/.hermes` (tools, historical environments, uv caches: ~290k files / 11GB) and running `codesign`/`xattr` on native modules before launch.
+- **Fast while keeping Gatekeeper protection**: Before launch only the active Hermes environment, required tools, and uv cache native modules are scanned; already-trusted files are persisted by path + size + mtime so unchanged files skip `codesign`/`xattr`; collection and signing run concurrently so first connect finishes in seconds and later connects faster, and progress advances to handshake normally.
+- **Cancellation/update safety**: Changed fingerprints (Hermes update/file changes) are re-trusted; cache writes use temp file + rename and missing directories do not block connect.
