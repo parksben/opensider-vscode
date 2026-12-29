@@ -359,3 +359,9 @@
 - **Provider-scoped catalogs and config**: Session creation/reload checks and refreshes the target provider's own model catalog/fallback instead of the currently selected provider's catalog or pending model; each session's desired config is persisted independently and concurrent Host reads/writes cannot drop updates.
 - **UI state routed per session**: Context-usage rings, tool/replay provider/model labels, and stream/end events route by session and turn binding so background updates cannot pollute the selected session; reloading restores running-turn bindings with the snapshot's provider.
 - **Verification**: Added a Host concurrency test where two sessions on different Agents prompt at the same time and assert models/effort/prompts only reach their own runtimes.
+
+## Scheduled-task Feishu notification title and run details (2026-12-29 continued)
+
+- **Emoji title prefix**: Scheduled-task result cards no longer use the text prefix `定时任务：`; the title is `⏰ <task name>`.
+- **Structured header**: The card body starts with four fixed lines for schedule, run start time, run duration, and status, followed by the conclusion/error body and `打开 OpenSider 查看完整结果。`.
+- **Readable schedule**: Common cron expressions render in natural Chinese (`每天 09:00`, `每隔 15 分钟`, `每周一至周五 08:00`, `每月 15 日 10:05`); one-time tasks render `仅一次 · YYYY-MM-DD HH:mm`; complex expressions fall back to the original cron. Start time uses local `YYYY-MM-DD HH:mm:ss`; duration shows one decimal second under a minute and minutes/seconds or hours/minutes/seconds above.
