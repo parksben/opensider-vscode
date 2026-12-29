@@ -35,7 +35,6 @@ import { changedFilesOf } from "./changed-files";
 import { openAgentLink } from "./open-link";
 import { checkpointRestoreTarget } from "./checkpoint";
 import type { ChatMessage, PermissionRequest, PlanPrompt, QuestionPrompt, TodoItem } from "./chat-types";
-import { AgentSetup } from "./components/AgentSetup";
 import { ChatPane } from "./components/ChatPane";
 import { CronListPage, QuickListPage } from "./components/AutomationPages";
 import { CronHistoryPage } from "./components/AutomationHistoryPage";
@@ -676,7 +675,6 @@ export function App() {
    */
   const autoConnectTarget = (list: AgentInfo[] = agentsRef.current): string => {
     if (!replayReadyRef.current) return "";
-    if (!onboardingRef.current) return "";
     // 用户刚取消过：不要再自动连（这个标记由用户自己的动作解除，见 requestConnect）。
     if (skipIdleConnectRef.current) return "";
     // 已经有一次连接在飞：不要在同一拍里再发一次（见 connectInFlightRef）。
@@ -4851,7 +4849,6 @@ export function App() {
     return <div className="h-full bg-[var(--surface)]" />;
   }
   const selectableAgents = enabledAgents(agents);
-  const setupSelectedProviderId = pickAgentCandidate(selectableAgents, [selectedProviderId]);
 
   const updateAvailable =
     isNewer(release?.latest, EXTENSION_VERSION) || isNewer(release?.latest, release?.version);
@@ -5055,25 +5052,6 @@ export function App() {
             className={`${activeTab === "sessions" ? "flex flex-col" : "hidden"} min-h-0 min-w-0 flex-1`}
           >
             <div className="min-h-0 flex-1">
-            {status === "missing" || !onboardingCompleted ? (
-              <AgentSetup
-                locale={locale}
-                agents={selectableAgents}
-                selectedId={setupSelectedProviderId}
-                connecting={status === "connecting"}
-                scanning={!sawAgents && status !== "idle" && status !== "ready" && status !== "connecting"}
-                progress={progress}
-                error={error}
-                onSelect={requestConnect}
-                onCancel={cancelConnect}
-                onRetry={() => {
-                  setSawAgents(false);
-                  setAgents([]);
-                  sendRef.current({ type: "agents.detect" });
-                  reconnectRef.current();
-                }}
-              />
-            ) : (
             <ChatPane
               locale={locale}
               hostReady={status === "ready"}
@@ -5249,7 +5227,6 @@ export function App() {
                 </>
               }
             />
-            )}
             </div>
           </div>
           {activeTab === "crons" ? (
