@@ -426,3 +426,7 @@ Use a fixed persistence window reading the latest snapshot instead of cancelling
 ## Feishu Agent workflow mode parity
 
 - Persist workflow ModeID independently from permission Policy for main/group sessions. UI config sync updates desired mode/policy; running tasks retain their snapshot and subsequent tasks apply pinned mode before session creation and prompt. Plan must not be overridden by automatic permissions.
+
+## Expanded custom connector emoji picker
+
+- Store the emoji catalog as embedded JSON in internal/connectors and import the same file into the panel so backend validation and UI choices cannot drift. Default to 🌿 and retain older choices. Extract a portal picker with viewport-constrained positioning, tab keyboard navigation and selected-button focus. CustomConnectorModal sends the selected icon through its existing save flow.
