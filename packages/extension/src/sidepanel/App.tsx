@@ -284,7 +284,7 @@ export function App() {
   // 在对话区里看得见（status=ready 时 error 只当 tooltip，用户等于什么都没看到）。
   const [notice, setNotice] = useState<string>();
   /** Agent 上报的上下文用量；不上报就一直是 undefined，控件不出现。 */
-  const [contextUsage, setContextUsage] = useState<ContextUsage>();
+  const [contextUsageBySession, setContextUsageBySession] = useState<Record<string, ContextUsage>>({});
   /** 正在跑（或跑完）的命令，按 terminalId 存，卡片据此实时刷新。 */
   const [terminals, setTerminals] = useState<Record<string, TerminalState>>({});
   /** 当前 VS Code 工作区根目录，用于把 Agent 写过的绝对路径收敛成相对路径展示。 */
@@ -960,6 +960,11 @@ export function App() {
     );
   };
 
+  const recordContextUsage = (sessionId: string | undefined, usage: ContextUsage | undefined) => {
+    if (!sessionId || !usage) return;
+    setContextUsageBySession((current) => ({ ...current, [sessionId]: usage }));
+  };
+
   const ensureProviderConnected = (providerId: string) => {
     if (!providerId) return;
     if (statusRef.current === "missing" || statusRef.current === "error") return;
@@ -1374,13 +1379,6 @@ export function App() {
     if (started == null) return;
     turnStartedAt.current.delete(target);
     stampTurnEnd(target, started);
-  };
-
-  const finishAllTurns = () => {
-    for (const id of [...runningIdsRef.current]) {
-      finishTurn(id);
-      clearSteerAwaitingRef.current(id);
-    }
   };
 
   // The visible result of a manual "check for updates": checking → a newer version opens the
@@ -1895,7 +1893,7 @@ export function App() {
       if (!parsed) return;
       const usage = usageFromUpdate(parsed.update);
       if (usage) {
-        setContextUsage(usage);
+        recordContextUsage(parsed.sessionId, usage);
         return;
       }
       if (parsed.assistantId) {
@@ -2156,6 +2154,7 @@ export function App() {
           index = 0;
         }
         const session = list[index];
+        const replayProvider = session.providerId || selectedProviderRef.current;
         let messages = session.messages;
         for (const group of groups.values()) {
           const assistantId = group.assistantId;
@@ -2170,10 +2169,10 @@ export function App() {
             const last = messages[messages.length - 1];
             if (last?.role === "assistant" && last.durationMs == null) messages = messages.slice(0, -1);
           }
-          const modelId = group.modelId || selectedModelRef.current;
-          const modelName =
-            models.find((entry) => entry.id === modelId)?.name ||
-            (!modelId || modelId === "auto" ? "Auto" : modelId);
+          const modelId =
+            group.modelId ||
+            modelForSession(session, replayProvider, selectedModelByProviderRef.current, selectedModelRef.current);
+          const modelName = modelNameFor(replayProvider, modelId);
           for (const update of group.updates) {
             if (usageFromUpdate(update)) continue;
             messages = applyAcpUpdate(messages, update, { modelId, modelName, assistantId });
@@ -2192,7 +2191,7 @@ export function App() {
         list = list.map((item, at) => (at === index ? updated : item));
         return list;
       });
-      if (usage) setContextUsage(usage);
+      if (usage) recordContextUsage(sessionId, usage);
       wroteAtRef.current = Math.max(wroteAtRef.current, Date.now());
       for (const message of msg.messages ?? []) appendFeishuJournalMessage(sessionId, message);
       for (const group of groups.values()) {
@@ -2393,7 +2392,6 @@ export function App() {
       if (msg.state === "error" || msg.state === "missing") {
         pendingConnectRef.current = "";
         connectedProviderRef.current = "";
-        finishAllTurns();
       }
       if (msg.state !== "ready") appliedModelRef.current = "";
       // 连接请求有结果了（成功 / 报错 / SW 重连换了 Host）：解除在飞标记。**不**在
@@ -2758,7 +2756,7 @@ export function App() {
       const modelName = modelNameFor(updateProvider, modelId);
       const usage = usageFromUpdate(msg.update);
       if (usage) {
-        setContextUsage(usage);
+        recordContextUsage(localId, usage);
         return;
       }
       if (steerBoundaries.current.has(localId)) flushStreamBatch();
@@ -2793,13 +2791,17 @@ export function App() {
         if (!existing || existing.archivedAt) return;
         let target = existing;
         const bound = [...new Set([existing.acpSessionId, ...Object.values(existing.acpByProvider ?? {})].filter(Boolean) as string[])];
+        const replayProvider = snapshot.providerId || existing.providerId || selectedProviderRef.current;
         if (snapshot.localSessionId === localId && msg.sessionId && !bound.includes(msg.sessionId)) {
-          target = bindAcpSession(existing, selectedProviderRef.current, msg.sessionId);
+          target = bindAcpSession(existing, replayProvider, msg.sessionId);
         } else if (bound.length > 0 && !bound.includes(msg.sessionId)) {
           return;
         }
-        const modelId = snapshot.modelId || selectedModelRef.current;
-        const modelName = modelNameFor(target.providerId || selectedProviderRef.current, modelId);
+        const modelId =
+          snapshot.modelId ||
+          modelForSession(target, replayProvider, selectedModelByProviderRef.current) ||
+          selectedModelRef.current;
+        const modelName = modelNameFor(replayProvider, modelId);
         const applied = applyTurnSnapshot(target.messages, msg.updates, snapshot, { modelId, modelName });
         const updated: Session = {
           ...target,
@@ -2809,7 +2811,7 @@ export function App() {
         const nextSessions = sessionsRef.current.map((item) => (item.id === localId ? updated : item));
         sessionsRef.current = nextSessions;
         setSessions(nextSessions);
-        if (applied.usage) setContextUsage(applied.usage);
+        if (applied.usage) recordContextUsage(localId, applied.usage);
         wroteAtRef.current = Math.max(wroteAtRef.current, Date.now());
         if (snapshot.running) {
           if (!runningIdsRef.current.has(localId)) {
@@ -2819,6 +2821,9 @@ export function App() {
           }
           if (!turnStartedAt.current.has(localId)) {
             turnStartedAt.current.set(localId, snapshot.startedAt ?? Date.now());
+          }
+          if (!turnBindingsRef.current.has(localId) && msg.sessionId) {
+            turnBindingsRef.current.set(localId, { acpId: msg.sessionId, providerId: replayProvider, modelId });
           }
         } else if (runningIdsRef.current.has(localId)) {
           const next = new Set(runningIdsRef.current);
@@ -2830,11 +2835,11 @@ export function App() {
         return;
       }
       const replaySession = sessionsRef.current.find((item) => item.id === localId);
-      const modelId = selectedModelRef.current;
-      const modelName = modelNameFor(
-        turnBindingsRef.current.get(localId)?.providerId || replaySession?.providerId || selectedProviderRef.current,
-        modelId,
-      );
+      const replayProvider =
+        turnBindingsRef.current.get(localId)?.providerId || replaySession?.providerId || selectedProviderRef.current;
+      const modelId =
+        modelForSession(replaySession, replayProvider, selectedModelByProviderRef.current) || selectedModelRef.current;
+      const modelName = modelNameFor(replayProvider, modelId);
       let usage: ReturnType<typeof usageFromUpdate>;
       for (const item of msg.updates) {
         const parsed = usageFromUpdate(item.update);
@@ -2848,7 +2853,7 @@ export function App() {
         }
         return next;
       });
-      if (usage) setContextUsage(usage);
+      if (usage) recordContextUsage(localId, usage);
       for (const item of msg.messages ?? []) handleHostRef.current(item);
       return;
     }
@@ -5057,7 +5062,7 @@ export function App() {
               workspacePath={workspaceCwd}
               statePath={statePath}
               changedFiles={changedFiles}
-              contextUsage={contextUsage}
+              contextUsage={contextUsageBySession[selected.id]}
               terminals={terminals}
               isRunning={runningIds.includes(selected.id)}
               models={models}

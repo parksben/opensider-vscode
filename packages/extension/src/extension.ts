@@ -216,6 +216,7 @@ function prepareStableHost(extensionPath: string): string {
 type TurnReplayBuffer = {
   sessionId: string;
   localSessionId?: string;
+  providerId?: string;
   prompt?: TurnReplayPrompt;
   modelId?: string;
   updates: Array<{ type: "update"; update: Record<string, unknown>; sessionId?: string }>;
@@ -251,7 +252,14 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
   private host = new HostProcess({
     onMessage: (message) => this.onHostMessage(message),
     onExit: (error) => {
+      const lostTurns = [...this.turnReplays.values()].filter((buffer) => buffer.running).map((buffer) => buffer.sessionId);
       this.clearReplays();
+      for (const sessionId of lostTurns) {
+        this.post({
+          type: "host",
+          message: { type: "turn.end", sessionId, stopReason: "error", error },
+        });
+      }
       this.post({ type: "host", message: { type: "status", state: "error", error } });
     },
   });
@@ -333,6 +341,7 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
     this.turnReplays.set(sessionId, {
       sessionId,
       localSessionId: typeof message.localSessionId === "string" ? message.localSessionId : undefined,
+      providerId: typeof message.providerId === "string" ? message.providerId : undefined,
       prompt,
       modelId: typeof message.modelId === "string" ? message.modelId : undefined,
       updates: [],
@@ -454,6 +463,7 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
           ...(buffer.messages.length > 0 ? { messages: buffer.messages } : {}),
           snapshot: {
             localSessionId: buffer.localSessionId,
+            providerId: buffer.providerId,
             running: buffer.running,
             startedAt: buffer.startedAt,
             durationMs: buffer.durationMs,

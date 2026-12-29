@@ -440,10 +440,10 @@ func (h *Host) beginConnectFor(providerID string) int {
 	return seq
 }
 
-func (h *Host) connectInvalid(seq int) bool {
+func (h *Host) connectInvalid(providerID string, seq int) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	p := h.stateForLocked(h.activeProvider)
+	p := h.stateForLocked(providerID)
 	if p == nil {
 		return seq != h.connectSeq
 	}
@@ -592,7 +592,7 @@ func (h *Host) connectAgent(providerID string, policy protocol.AgentPolicy) erro
 	if resolved == nil {
 		return fmt.Errorf("Could not find an ACP CLI for %s.", providerID)
 	}
-	if h.connectInvalid(seq) {
+	if h.connectInvalid(providerID, seq) {
 		return errConnectCancelled
 	}
 	h.mu.Lock()
@@ -628,7 +628,7 @@ func (h *Host) connectAgent(providerID string, policy protocol.AgentPolicy) erro
 	if err := runtime.client.Start(); err != nil {
 		return h.abortConnect(seq, runtime, err)
 	}
-	if h.connectInvalid(seq) {
+	if h.connectInvalid(providerID, seq) {
 		return h.abortConnect(seq, runtime, errConnectCancelled)
 	}
 	h.mu.Lock()
@@ -662,14 +662,22 @@ func (h *Host) connectAgent(providerID string, policy protocol.AgentPolicy) erro
 	log.Log(fmt.Sprintf("acp runtime ready provider=%s count=%d", resolved.Profile.ID, count))
 
 	h.sendProgress(5, 6, "session", "Ready for sessions")
-	h.openPrepared(runtime)
+	_ = h.enqueueSessionOp(func() error {
+		h.openPrepared(runtime)
+		return nil
+	})
 	h.sendProgress(6, 6, "models", "Loading models")
 	h.refreshModelsFor(providerID)
 	h.applyFallbackModelsFor(providerID)
 	h.sendModelsFor(providerID)
-	h.sendAgents()
-	h.sendHello()
-	h.setHostState("ready", "")
+	h.mu.Lock()
+	active := h.activeProvider == providerID
+	h.mu.Unlock()
+	if active {
+		h.sendAgents()
+		h.sendHello()
+		h.setHostState("ready", "")
+	}
 	return nil
 }
 
@@ -916,10 +924,11 @@ func (h *Host) attachClient(runtime *acpRuntime) error {
 			if runtime.steer && isSteerAck(update) {
 				return
 			}
-			if runtime.prompting {
+			binding, prompting := h.runtimePhase(runtime)
+			if prompting {
 				h.noteTurnTail(runtime, update)
 			}
-			if runtime.binding && !runtime.prompting {
+			if binding && !prompting {
 				h.absorbSessionUpdate(update, runtime)
 				return
 			}
@@ -931,7 +940,7 @@ func (h *Host) attachClient(runtime *acpRuntime) error {
 			h.send(map[string]any{"type": "update", "update": update, "sessionId": sid})
 		},
 		OnPermission: func(id int, params map[string]any, sessionID string) {
-			if runtime.binding && !runtime.prompting {
+			if binding, prompting := h.runtimePhase(runtime); binding && !prompting {
 				return
 			}
 			h.mu.Lock()
@@ -946,7 +955,7 @@ func (h *Host) attachClient(runtime *acpRuntime) error {
 			h.send(map[string]any{"type": "permission", "id": id, "params": params, "sessionId": sid})
 		},
 		OnCursor: func(id *int, method string, params map[string]any, sessionID string) {
-			if runtime.binding && !runtime.prompting {
+			if binding, prompting := h.runtimePhase(runtime); binding && !prompting {
 				return
 			}
 			if id != nil && runtime.client != nil {
@@ -1036,9 +1045,15 @@ func (h *Host) spawnRuntimeFor(providerID string, prepareSession bool) (*acpRunt
 	return runtime, nil
 }
 
-func withBinding[T any](runtime *acpRuntime, work func() (T, error)) (T, error) {
+func withBinding[T any](h *Host, runtime *acpRuntime, work func() (T, error)) (T, error) {
+	h.mu.Lock()
 	runtime.binding = true
-	defer func() { runtime.binding = false }()
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		runtime.binding = false
+		h.mu.Unlock()
+	}()
 	return work()
 }
 
@@ -1068,6 +1083,15 @@ func (h *Host) isPrompting(runtime *acpRuntime) bool {
 	return runtime.prompting
 }
 
+func (h *Host) runtimePhase(runtime *acpRuntime) (binding, prompting bool) {
+	if runtime == nil {
+		return false, false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return runtime.binding, runtime.prompting
+}
+
 func (h *Host) acquireRuntime(preferSessionID string, providerID ...string) (*acpRuntime, error) {
 	wantProvider := ""
 	if len(providerID) > 0 {
@@ -1078,7 +1102,7 @@ func (h *Host) acquireRuntime(preferSessionID string, providerID ...string) (*ac
 		wantProvider = h.activeProvider
 		h.mu.Unlock()
 	}
-	if owned := h.runtimeBySession(preferSessionID); owned != nil && !owned.prompting &&
+	if owned := h.runtimeBySession(preferSessionID); owned != nil && !h.isPrompting(owned) &&
 		(wantProvider == "" || runtimeProviderID(owned, wantProvider) == wantProvider) {
 		return owned, nil
 	}
@@ -1105,7 +1129,7 @@ func (h *Host) openAndAnnounce(runtime *acpRuntime, requestID string, wantID str
 	opened, adopted := h.takePrepared(runtime, wantID)
 	var err error
 	if !adopted {
-		opened, err = withBinding(runtime, open)
+		opened, err = withBinding(h, runtime, open)
 		if err != nil {
 			return acp.SessionOpen{}, err
 		}
@@ -1118,16 +1142,18 @@ func (h *Host) openAndAnnounce(runtime *acpRuntime, requestID string, wantID str
 	h.applyPinnedOptions(runtime)
 	h.refreshAgentModes(runtime)
 	h.refreshAgentOptions(runtime)
+	providerID := runtimeProviderID(runtime, h.activeProvider)
 	h.mu.Lock()
-	empty := len(h.catalog.Models) == 0
+	p := h.stateForLocked(providerID)
+	empty := p == nil || len(p.catalog.Models) == 0
 	h.mu.Unlock()
 	if empty {
 		time.Sleep(1200 * time.Millisecond)
-		h.refreshModels()
-		h.applyFallbackModels()
+		h.refreshModelsFor(providerID)
+		h.applyFallbackModelsFor(providerID)
 	}
 	h.send(sessionMessage(opened, requestID))
-	h.sendModelsFor(runtimeProviderID(runtime, h.activeProvider))
+	h.sendModelsFor(providerID)
 	return opened, nil
 }
 
@@ -1159,7 +1185,7 @@ func (h *Host) applyPendingModel(runtime *acpRuntime) {
 		pending = h.pendingModelID
 	}
 	h.mu.Unlock()
-	if pending == "" || models.IsUnsetModel(pending) || runtime.client.GetSessionID() == "" || runtime.prompting {
+	if pending == "" || models.IsUnsetModel(pending) || runtime.client.GetSessionID() == "" || h.isPrompting(runtime) {
 		return
 	}
 	if err := h.applyModel(runtime, pending); err != nil {
@@ -1508,7 +1534,7 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 			return nil
 		}
 		runtime := h.runtimeBySession(sessionID)
-		if runtime == nil || runtime.prompting || runtimeProviderID(runtime, providerID) != providerID {
+		if runtime == nil || h.isPrompting(runtime) || runtimeProviderID(runtime, providerID) != providerID {
 			h.sendModelsFor(providerID)
 			return nil
 		}
@@ -1731,7 +1757,7 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 			}
 			if providerChanged {
 				// Never load an ACP id across Agents: create a fresh session for the new provider.
-				opened, e := withBinding(next, next.client.CreateSession)
+				opened, e := withBinding(h, next, next.client.CreateSession)
 				if e != nil {
 					return e
 				}
@@ -1745,12 +1771,15 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 				h.send(sessionMessage(opened, requestID))
 				h.sendModelsFor(runtimeProviderID(next, targetProvider))
 				h.recordSessionACP(localSessionID, opened.SessionID)
+				h.mu.Lock()
 				next.prompting = true
+				next.turnDone = make(chan struct{})
+				h.mu.Unlock()
 				runtime = next
 				return nil
 			}
 			if sessionID != "" && next.client.GetSessionID() != sessionID {
-				opened, e := withBinding(next, func() (acp.SessionOpen, error) {
+				opened, e := withBinding(h, next, func() (acp.SessionOpen, error) {
 					return next.client.UseSession(sessionID)
 				})
 				if e != nil {
@@ -1770,7 +1799,10 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 				h.applyPinnedOptions(next)
 				h.applySessionDesiredToRuntime(next, desired)
 			}
+			h.mu.Lock()
 			next.prompting = true
+			next.turnDone = make(chan struct{})
+			h.mu.Unlock()
 			runtime = next
 			return nil
 		}
@@ -1778,7 +1810,7 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 		if e != nil {
 			return e
 		}
-		opened, e := withBinding(next, next.client.CreateSession)
+		opened, e := withBinding(h, next, next.client.CreateSession)
 		if e != nil {
 			return e
 		}
@@ -1789,18 +1821,22 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 		h.applySessionDesiredToRuntime(next, desired)
 		h.refreshAgentModes(next)
 		h.refreshAgentOptions(next)
+		pid := runtimeProviderID(next, targetProvider)
 		h.mu.Lock()
-		empty := len(h.catalog.Models) == 0
+		p := h.stateForLocked(pid)
+		empty := p == nil || len(p.catalog.Models) == 0
 		h.mu.Unlock()
 		if empty {
-			pid := runtimeProviderID(next, targetProvider)
 			h.refreshModelsFor(pid)
 			h.applyFallbackModelsFor(pid)
 		}
 		h.send(sessionMessage(opened, ""))
-		h.sendModelsFor(runtimeProviderID(next, targetProvider))
+		h.sendModelsFor(pid)
 		h.recordSessionACP(localSessionID, opened.SessionID)
+		h.mu.Lock()
 		next.prompting = true
+		next.turnDone = make(chan struct{})
+		h.mu.Unlock()
 		runtime = next
 		return nil
 	})
@@ -1816,9 +1852,6 @@ func (h *Host) handlePrompt(msg map[string]any) error {
 	windowBlock := h.ambientWindow()
 	currentFile := formatCurrentFile(msg["currentFile"], msg["attachments"])
 	prefix := formatCodeAttachments(msg["attachments"])
-	h.mu.Lock()
-	runtime.turnDone = make(chan struct{})
-	h.mu.Unlock()
 	skillPrefix := strings.TrimSpace(str(msg["skillPrefix"]))
 	if skillPrefix != "" {
 		skillPrefix += "\n\n"

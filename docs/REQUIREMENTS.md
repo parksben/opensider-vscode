@@ -352,3 +352,10 @@
 - **Draggable divider**: The split between the run-history list and result pane on the task detail page is draggable and persists the chosen width.
 - **Sensible bounds**: Minimum left width ~140px and minimum right width ~200px; narrow panels clamp to available width so both panes remain usable.
 - **Interaction feedback**: Hover highlights the divider, dragging thickens/highlights it, and release restores the idle/hover style; set a column-resize cursor and disable text selection while dragging, consistent with the session drawer resize. Support keyboard arrow adjustment and accessible separator semantics.
+
+## Concurrent sessions on different Agents isolation fixes (2026-12-29 continued)
+
+- **Parallel runs never interrupt each other**: Two sessions bound to different Agents can execute simultaneously; connecting, switching to, or replaying one Agent's session must not stop, clear, or misjudge another running session or its background replay/keep-alive state. Only a real host process exit ends those sessions' running state with per-session `turn.end` events.
+- **Provider-scoped catalogs and config**: Session creation/reload checks and refreshes the target provider's own model catalog/fallback instead of the currently selected provider's catalog or pending model; each session's desired config is persisted independently and concurrent Host reads/writes cannot drop updates.
+- **UI state routed per session**: Context-usage rings, tool/replay provider/model labels, and stream/end events route by session and turn binding so background updates cannot pollute the selected session; reloading restores running-turn bindings with the snapshot's provider.
+- **Verification**: Added a Host concurrency test where two sessions on different Agents prompt at the same time and assert models/effort/prompts only reach their own runtimes.

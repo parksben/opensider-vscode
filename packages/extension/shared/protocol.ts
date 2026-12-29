@@ -654,6 +654,7 @@ export type TurnReplayPrompt = {
 
 export type TurnReplaySnapshot = {
   localSessionId?: string;
+  providerId?: string;
   running: boolean;
   startedAt?: number;
   durationMs?: number;
