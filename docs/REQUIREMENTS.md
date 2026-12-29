@@ -371,3 +371,7 @@
 - **Hermes connect no longer stalls at the starting step**: Local Hermes ACP itself completes `initialize` in about 2 seconds on this machine (v1.1.2, local plugin loading), while the stall came from OpenSider synchronously scanning all of `~/.hermes` (tools, historical environments, uv caches: ~290k files / 11GB) and running `codesign`/`xattr` on native modules before launch.
 - **Fast while keeping Gatekeeper protection**: Before launch only the active Hermes environment, required tools, and uv cache native modules are scanned; already-trusted files are persisted by path + size + mtime so unchanged files skip `codesign`/`xattr`; collection and signing run concurrently so first connect finishes in seconds and later connects faster, and progress advances to handshake normally.
 - **Cancellation/update safety**: Changed fingerprints (Hermes update/file changes) are re-trusted; cache writes use temp file + rename and missing directories do not block connect.
+
+## Composer popup stacking
+
+- Composer menus must appear above both pinned and overlay session lists. Closing a menu restores the normal composer/list stacking without changing copy or interaction.

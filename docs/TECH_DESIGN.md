@@ -390,3 +390,7 @@ Use a fixed persistence window reading the latest snapshot instead of cancelling
   - Added persistent fingerprint cache `runtime/addonenv-trusted.json` (path → size+mtime, atomic temp+rename, guarded by `persistentTrust`): cache hits skip `codesign`/`xattr`, fingerprint changes re-trust, and `trustHermesRuntime`/`sweep` flush when dirty.
   - Logs `addonenv hermes trust files=N took=...`; measured ~4.4s first run and ~3.4s cached (previously minutes), allowing connect progress to reach handshake.
 - **Verification**: Added `internal/addonenv` tests for nested venv + uv archive charset-native disabling and active-environment-only scanning; `go test ./internal/addonenv` passes in both repos, and the local Hermes ACP `initialize` probe returned normally in 2.2s.
+
+## Composer popup stacking
+
+- The sticky composer creates a stacking context that traps its absolute menus below the session drawer (z-index 20/30). Add a `cs-composer-layer` class to the composer wrapper and elevate that context to z-index 40 only while it contains an expanded control. Keep the main pane unisolated so the wrapper can stack above the sibling drawer; do not raise the transcript or permanently raise the composer.
