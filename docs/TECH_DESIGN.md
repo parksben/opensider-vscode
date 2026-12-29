@@ -341,7 +341,7 @@ Use a fixed persistence window reading the latest snapshot instead of cancelling
 
 ## Auto-push Feishu UI-origin replies (2026-12-28 continued)
 
-- **Card builder**: `internal/connectors/card.go` adds a UI-origin card builder using a Card 2.0 container/column background block for `用户消息：<escaped/truncated text>` above the conclusion/error body; `BuildReplyCard` remains for Feishu-originated messages.
+- **Card builder**: `internal/connectors/card.go` adds a UI-origin card builder using a lightweight quote layout: no filled background, a 4px accent left rule column plus `<font color='blue'>**用户消息：**</font> <escaped/truncated text>` in the transparent content column, above the conclusion/error body; `BuildReplyCard` remains for Feishu-originated messages.
 - **Main session**: `feishu.mainPrompt` tasks carry a panel-origin flag; `finishTask` sends the colored user-block card for panel-origin tasks (normal/failure/cancel), while Feishu-originated tasks keep native `SendReplyCard`.
 - **Regular bound sessions**: Host `handlePrompt` records the UI user text and final assistant conclusion (tail semantics after the last tool), then calls a new `feishu.pushPanelReply` (`sessionId`, `userMessage`, `markdown`) after the turn ends normally/fails/cancels; daemon resolves a session/bridge binding and sends the card best-effort without blocking `turn.end`; internal interrupted replacement turns are skipped and external groups are not auto-pushed.
 - **Remove old button**: Remove `canPushFeishu`, `pushMessageToFeishu`, hover button, `pushing/pushed` state, and `pushToFeishu` / `feishuPushFailed` i18n keys in both `App.tsx` and `ChatPane.tsx`; clean up `feishu.pushMessage` callers and old tests.

@@ -332,7 +332,7 @@
 ## Auto-push UI-origin replies to Feishu with a user-message block (2026-12-28 continued)
 
 - **Auto-push conclusions for UI-originated messages**: For the Feishu main session and OpenSider-created/bound Feishu group chats, when a user message is sent from the OpenSider plugin UI, automatically push the Agent's final conclusion to the corresponding Feishu chat after the turn finishes.
-- **Distinct colored user-message block**: The pushed card shows the user message in an independent colored block (prefix copy: `用户消息：`) visually distinct from Feishu native quote/reply styling, with the conclusion below; long text must be escaped/truncated without breaking the card payload.
+- **Lightweight user-message quote**: The pushed card shows the user message with a lightweight quote style matching Feishu native quotes — transparent background, thin left accent rule and text hierarchy (prefix copy: `用户消息：`), with only the rule and prefix in the accent color instead of a large filled block; the conclusion appears below, and long text must be escaped/truncated without breaking the card payload.
 - **Push failures and cancellation too**: Cover normal, failed, and cancelled/stopped outcomes with short fallback text (for example `已停止本轮执行`, `执行失败：…`, `（没有返回内容）`); skip internal interrupted replacement turns.
 - **Remove the manual push button**: Remove the hover "push this message to Feishu chat" action, its pending/pushed state and related i18n keys; remove or leave the old `feishu.pushMessage` path without UI callers.
 - **Only OpenSider-created groups**: Regular-session auto-push applies only to OpenSider-created/bound groups (binding origin session/bridge); external groups and Feishu-originated messages keep existing behavior and never receive duplicate cards.
