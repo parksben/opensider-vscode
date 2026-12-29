@@ -42,6 +42,18 @@ func (h *Host) startSessionCommands() {
 }
 
 func (h *Host) runSessionCommand(cmd sessionctl.Command) {
+	if cmd.Action == "config" || cmd.Action == "switch" {
+		res := h.handleSessionConfigCommand(cmd)
+		res.ID = cmd.ID
+		root := strings.TrimSpace(cmd.Root)
+		if root == "" {
+			root = paths.SessionControlRoot()
+		}
+		if err := sessionctl.WriteResultAt(root, res); err != nil {
+			log.Log("write session command result: " + err.Error())
+		}
+		return
+	}
 	timeout := 20 * time.Second
 	if cmd.Action == "create" {
 		timeout = 85 * time.Second
@@ -110,7 +122,7 @@ func (h *Host) resolveSessionCommand(msg map[string]any) {
 func sessionPromptPreamble() string {
 	binary := strings.TrimSpace(paths.RuntimeBinaryPath())
 	if binary == "" {
-		binary = "opensider-vscode-host"
+		binary = "opensider"
 	}
 	cli := quoteSessionShell(binary)
 	var b strings.Builder
@@ -212,7 +224,7 @@ func loadSessionPromptSummaries() []sessionPromptSummary {
 }
 
 func sessionPromptStatePath() string {
-	return paths.WorkspaceUIStatePath()
+	return hostUIStatePath()
 }
 
 func singleLineText(value string) string {

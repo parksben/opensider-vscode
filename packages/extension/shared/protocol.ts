@@ -278,6 +278,8 @@ export type FeishuBinding = {
   cwd?: string;
   providerId?: string;
   modelId?: string;
+  optionValues?: Record<string, string>;
+  configRevision?: number;
   acpSessionId?: string;
   acpSessionProvider?: string;
   respondToAll: boolean;
@@ -298,6 +300,8 @@ export type FeishuState = {
   mainWelcomeSent?: boolean;
   mainProviderId?: string;
   mainModelId?: string;
+  mainOptionValues?: Record<string, string>;
+  mainConfigRevision?: number;
   mainAcpSessionId?: string;
   mainAcpSessionProvider?: string;
   mainNeedsContext?: boolean;
@@ -396,8 +400,16 @@ export type ExtToHost =
     }
   | { type: "agent.cancelConnect" }
   | { type: "agent.setPolicy"; policy: AgentPolicy }
-  | { type: "agent.setMode"; modeId: string; sessionId?: string }
-  | { type: "agent.setOption"; configId: string; value: string; sessionId?: string; modelId?: string }
+  | { type: "agent.setMode"; modeId: string; sessionId?: string; providerId?: string; localSessionId?: string }
+  | {
+      type: "agent.setOption";
+      configId: string;
+      value: string;
+      sessionId?: string;
+      modelId?: string;
+      providerId?: string;
+      localSessionId?: string;
+    }
   | {
       type: "prompt";
       text: string;
@@ -435,11 +447,22 @@ export type ExtToHost =
       userText?: string;
       userAttachments?: AttachmentItem[];
       modelId?: string;
+      providerId?: string;
+      optionValues?: Record<string, string>;
+      modeId?: string;
     }
   | { type: "cancel"; sessionId?: string }
-  | { type: "session.new"; requestId?: string }
-  | { type: "session.use"; sessionId: string; requestId?: string }
-  | { type: "session.fork"; sessionId: string; requestId?: string }
+  | { type: "session.new"; requestId?: string; localSessionId?: string; providerId?: string }
+  | { type: "session.use"; sessionId: string; requestId?: string; localSessionId?: string; providerId?: string }
+  | { type: "session.fork"; sessionId: string; requestId?: string; localSessionId?: string; providerId?: string }
+  | {
+      type: "session.config";
+      localSessionId: string;
+      providerId?: string;
+      modelId?: string;
+      optionValues?: Record<string, string>;
+      modeId?: string;
+    }
   /** 恢复一条已归档的会话：Host 从 sessions/<id>.json 读回正文并分片返回。 */
   | { type: "session.restore"; requestId: string; id: string }
   /**
@@ -465,7 +488,7 @@ export type ExtToHost =
       locale?: string;
       capabilities?: SystemPermission[];
     }
-  | { type: "model.set"; modelId: string; sessionId?: string }
+  | { type: "model.set"; modelId: string; sessionId?: string; providerId?: string; localSessionId?: string }
   | {
       type: "permission.reply";
       id: number;
@@ -651,7 +674,7 @@ export type HostToExt =
   | { type: "ui.state"; index: number; total: number; data: string }
   /** 镜像落盘回执：`savedAt` 原样带回面板写的那份状态的时间戳，用来配对归档请求。 */
   | { type: "ui.state.saved"; savedAt?: string; ok?: boolean; error?: string }
-  | { type: "status"; state: HostStatusState; error?: string }
+  | { type: "status"; state: HostStatusState; error?: string; providerId?: string }
   | { type: "agents"; agents: AgentInfo[]; selectedId?: string }
   | { type: "agent.enableResult"; requestId: string; id: string; enabled: boolean; ok: boolean; error?: string }
   | { type: "agent.progress"; progress: AgentProgress }
@@ -705,7 +728,7 @@ export type HostToExt =
    * 之后到达的输出才开始渲染在那条用户消息之后。
    */
   | { type: "prompt.steerAccepted"; requestId: string; sessionId?: string }
-  | { type: "models"; models: AgentModel[]; currentId: string }
+  | { type: "models"; models: AgentModel[]; currentId: string; providerId?: string }
   | {
       type: "agentModes";
       source: AgentModeSource;
@@ -715,8 +738,9 @@ export type HostToExt =
       pinned?: string;
       /** False when there is nothing to switch (fewer than two modes advertised). */
       available: boolean;
+      providerId?: string;
     }
-  | { type: "agentOptions"; modelId?: string; options: AgentOption[] }
+  | { type: "agentOptions"; modelId?: string; options: AgentOption[]; providerId?: string }
   | { type: "skills"; items: SkillItem[] }
   | {
       type: "automation.state";
@@ -767,6 +791,16 @@ export type HostToExt =
     }
   | { type: "connectors.onboarding"; onboarding: ConnectorOnboarding }
   | { type: "connectors.daemonEvent"; event: string; payload?: unknown }
+  | {
+      type: "session.config";
+      sessionId: string;
+      providerId?: string;
+      modelId?: string;
+      optionValues?: Record<string, string>;
+      modeId?: string;
+      revision?: number;
+      pending?: boolean;
+    }
   | { type: "sessions.command"; id: string; action: string; args?: Record<string, unknown> }
   | { type: "permissions.report"; requestId?: string; report: SystemPermissionsReport }
   | { type: "fs.picked"; requestId: string; items: AttachmentItem[]; cancelled?: boolean; error?: string }
