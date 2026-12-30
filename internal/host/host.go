@@ -1323,7 +1323,7 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 		h.resolveSessionCommand(msg)
 		return nil
 	case "session.config":
-		h.updateDesiredFromMsg(msg)
+		h.applyDesiredConfigToPrepared(h.updateDesiredFromMsg(msg))
 		return nil
 	case "session.archive":
 		// 归档：先确认正文真的在磁盘上，再把正文从索引里摘掉（见 uistate.ArchiveSessions）。
