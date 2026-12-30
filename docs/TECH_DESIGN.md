@@ -470,3 +470,8 @@ Fixes (Phase 0, both plugins):
 - Daemon logs cancel, interrupt, queue-drop and rejected-prompt outcomes so `daemon.log`/`host.log` carry the state transitions needed for future diagnosis.
 
 Phase 1 (unified single-runtime daemon) remains the structural fix; this hotfix removes the failure modes without changing ownership yet.
+
+## Release 0.6.4
+
+Publish the Feishu/UI concurrency hotfix that keeps daemon cancel and panel prompts responsive under in-flight turns, via local multi-platform builds; install macOS arm64 locally.
+
