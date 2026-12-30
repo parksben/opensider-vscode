@@ -520,36 +520,10 @@ export function App() {
    * 回执（`session` 消息）只认 requestId 精确命中——不再按到达顺序配对，
    * 一次请求没回也不会让后续绑定错位。
    */
-  const requestSession = (kind: "new" | "use" | "fork", localId: string, acpId?: string) => {
-    const requestId = crypto.randomUUID();
-    bindRegistry.current.add(requestId, localId, kind);
-    const session = sessionsRef.current.find((item) => item.id === localId);
-    const providerId = session?.providerId || selectedProviderRef.current;
-    if (kind === "use") {
-      sendRef.current({
-        type: "session.use",
-        sessionId: acpId ?? "",
-        requestId,
-        localSessionId: localId,
-        providerId: providerId || undefined,
-      });
-    } else if (kind === "fork") {
-      sendRef.current({
-        type: "session.fork",
-        sessionId: acpId ?? "",
-        requestId,
-        localSessionId: localId,
-        providerId: providerId || undefined,
-      });
-    } else {
-      sendRef.current({
-        type: "session.new",
-        requestId,
-        localSessionId: localId,
-        providerId: providerId || undefined,
-      });
-    }
-  };
+  // Every conversation executes in the connector daemon (single runtime), so the panel no
+  // longer provisions ACP sessions in the Host. The Host only supplies models/modes/options
+  // and relays daemon events.
+  const requestSession = (_kind: "new" | "use" | "fork", _localId: string, _acpId?: string) => {};
 
   /**
    * 发 prompt 并登记 requestId：Host 若因 `session/load` 失败被迫换新会话，
@@ -914,7 +888,9 @@ export function App() {
   }, [hydrated, selected, selectedId]);
 
   const selectedAgent = agents.find((agent) => agent.id === selectedProviderId);
-  const steerAvailable = selectedAgent?.caps.steer === true;
+  // Steering is a Host-ACP-only feature; the single daemon runtime delivers messages
+  // through the queue (or "send now" to interrupt the active turn).
+  const steerAvailable = false;
   steerAvailableRef.current = steerAvailable;
 
   /**
@@ -1761,7 +1737,7 @@ export function App() {
           index = list.length - 1;
         }
         const session = list[index];
-        const bindingRevision=next.feishu.bindings.find((b)=>b.sessionId===sessionId)?.historyRevision ?? 0;
+        const bindingRevision=next.feishu.bindings.find((b)=>b.sessionId===sessionId)?.historyRevision ?? next.feishu.state?.panelRevisions?.[sessionId] ?? 0;
         if (bindingRevision<(session.historyRevision ?? 0)) continue;
         const bindingEvent = [...events].reverse().find((event) => event.type === "binding" && event.acpSessionId);
         let updated: Session = {
@@ -3640,14 +3616,16 @@ export function App() {
     setQueues(next);
   };
 
-  const daemonSession = (session: Session | undefined) => Boolean(session?.feishuMain || connectorsDataRef.current?.feishu.bindings.some((b) => b.sessionId === session?.id));
+  // Single conversation runtime: Feishu-bound and panel-only conversations alike execute
+  // through the connector daemon queue, journal and interaction coordinator.
+  const daemonSession = (session: Session | undefined) => Boolean(session);
   const daemonHistory = (messages: ChatMessage[]) => messages.filter((m) => !m.pending && !m.awaitingSteer).map((m) => ({type: "message", id: m.id, role: m.role, text: textOf(m.content), attachments: m.attachments?.map((a) => ({path: a.path, name: a.name})), createdAt: m.createdAt.toISOString()}));
   // The daemon owns the journal revision: adopt what it returns instead of guessing locally.
   const setSessionRevision = (sessionId: string, revision: number) => {
     sessionsRef.current = sessionsRef.current.map((s) => (s.id === sessionId ? { ...s, historyRevision: revision } : s));
     setSessions(sessionsRef.current);
   };
-  const sendDaemonTurn = async (session: Session, user: ChatMessage, reset = false, prior = session.messages, options: { interrupt?: boolean } = {}) => {
+  const sendDaemonTurn = async (session: Session, user: ChatMessage, reset = false, prior = session.messages, options: { interrupt?: boolean; channel?: boolean } = {}) => {
     const provider = session.providerId || selectedProviderRef.current;
     const model = modelForSession(session, provider, selectedModelByProviderRef.current);
     const result = await connectorCommand("feishu.panelPrompt", {
@@ -3655,6 +3633,7 @@ export function App() {
       attachments: user.attachments?.map((a) => ({path:a.path,name:a.name})),
       history: daemonHistory(prior), reset, revision: session.historyRevision ?? 0,
       interrupt: options.interrupt === true,
+      channel: options.channel === true,
       providerId: provider, modelId: model, policy: agentModeRef.current,
       modeId: agentModeByProviderRef.current[provider] || "",
       optionValues: sessionOptionValues(session, provider, model),
@@ -4498,16 +4477,18 @@ export function App() {
       title: `${t(locale, "connectorsAgentSetupSessionTitle")} · ${displayName}`,
       messages: [initialMessage],
     });
-    pendingRegen.current.set(created.id, { text: prompt, attachments: [], messageId: initialMessage.id });
-    setSessions((current) => [
-      ...current.filter((session) => session.feishuMain),
+    sessionsRef.current = [
+      ...sessionsRef.current.filter((session) => session.feishuMain),
       created,
-      ...current.filter((session) => !session.feishuMain),
-    ]);
+      ...sessionsRef.current.filter((session) => !session.feishuMain),
+    ];
+    setSessions(sessionsRef.current);
     setSelectedId(created.id);
     setError(undefined);
     setActiveTab("sessions");
-    requestSession("new", created.id);
+    void sendDaemonTurn(created, initialMessage, false, []).catch((error: unknown) => {
+      setError(error instanceof Error ? error.message : String(error));
+    });
   };
 
   const handleSessionCommand = async (msg: Extract<HostToExt, { type: "sessions.command" }>) => {
