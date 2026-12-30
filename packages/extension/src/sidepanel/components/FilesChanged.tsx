@@ -46,7 +46,7 @@ export function FilesChanged({
   const title = t(locale, "filesChanged").replace("{count}", String(files.length));
 
   return (
-    <section className="mb-2 overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--panel-2)]">
+    <section className="mb-2 overflow-hidden rounded-lg cs-edge  bg-[var(--panel-2)]">
       <RippleButton
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
@@ -60,7 +60,7 @@ export function FilesChanged({
         )}
       </RippleButton>
       {open ? (
-        <ul className="cs-list-cap border-t border-[var(--line)]">
+        <ul className="cs-list-cap cs-edge-t ">
           {files.map((file) => {
             const Icon = changeIcon(file.change);
             const gone = file.change === "deleted";

@@ -553,3 +553,130 @@ func TestArchiveSessionsRefusesRunningSessions(t *testing.T) {
 		t.Fatalf("archived = %v", archived)
 	}
 }
+
+func TestPatchUpdatesOnlyChangedSessions(t *testing.T) {
+	home := scratchHome(t)
+	paths.SetWorkspace(filepath.Join(home, "alpha"), filepath.Join(home, "alpha"), "alpha")
+	initial := map[string]any{
+		"version":    float64(1),
+		"savedAt":    "first",
+		"theme":      "dark",
+		"locale":     "en",
+		"selectedId": "a",
+		"sessions": []any{
+			map[string]any{"id": "a", "updatedAt": "2026-01-01T00:00:00Z", "messages": []any{map[string]any{"id": "old"}}},
+			map[string]any{"id": "b", "updatedAt": "2026-01-01T00:00:00Z", "messages": []any{map[string]any{"id": "keep"}}},
+		},
+	}
+	if err := Save(initial); err != nil {
+		t.Fatal(err)
+	}
+	path := paths.WorkspaceUIStatePath()
+	fileA := filepath.Join(filepath.Dir(path), "sessions", "a.json")
+	fileB := filepath.Join(filepath.Dir(path), "sessions", "b.json")
+	infoB, err := os.Stat(fileB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldB := infoB.ModTime()
+	time.Sleep(20 * time.Millisecond)
+	patch := map[string]any{
+		"patch":   true,
+		"savedAt": "second",
+		"theme":   "light",
+		"locale":  "zh",
+		"sessions": []any{
+			map[string]any{"id": "a", "updatedAt": "2026-01-01T00:00:01Z", "messages": []any{map[string]any{"id": "new"}}},
+		},
+	}
+	if err := Save(patch); err != nil {
+		t.Fatal(err)
+	}
+	index := readIndex(t, path)
+	if index["savedAt"] != "second" {
+		t.Fatalf("savedAt was not patched: %v", index["savedAt"])
+	}
+	infoB, err = os.Stat(fileB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !infoB.ModTime().Equal(oldB) {
+		t.Fatal("an unchanged session file was rewritten by a patch")
+	}
+	bodyA := readIndex(t, fileA)
+	if messages := bodyA["messages"].([]any); len(messages) != 1 || messages[0].(map[string]any)["id"] != "new" {
+		t.Fatalf("changed session body not written: %v", bodyA["messages"])
+	}
+	got, ok := Load()
+	if !ok {
+		t.Fatal("missing state")
+	}
+	items := sessionList(got["sessions"])
+	if len(items) != 2 {
+		t.Fatalf("sessions after patch = %d", len(items))
+	}
+	if got["theme"] != "light" || got["locale"] != "zh" {
+		t.Fatalf("global preferences were not patched: %v %v", got["theme"], got["locale"])
+	}
+	if bodyB := readIndex(t, fileB); bodyB["messages"].([]any)[0].(map[string]any)["id"] != "keep" {
+		t.Fatal("unchanged session body lost")
+	}
+
+	// A tombstone removes the session through the patch path too.
+	deletePatch := map[string]any{
+		"patch":           true,
+		"savedAt":         "third",
+		"deletedSessions": map[string]any{"b": "2026-01-02T00:00:00Z"},
+		"sessions":        []any{},
+	}
+	if err := Save(deletePatch); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = Load()
+	if items := sessionList(got["sessions"]); len(items) != 1 || items[0]["id"] != "a" {
+		t.Fatalf("tombstone did not remove b: %v", ids(got["sessions"]))
+	}
+}
+
+func TestPatchPreservesSessionOrder(t *testing.T) {
+	home := scratchHome(t)
+	paths.SetWorkspace(filepath.Join(home, "alpha"), filepath.Join(home, "alpha"), "alpha")
+	initial := map[string]any{
+		"version": float64(1),
+		"sessions": []any{
+			map[string]any{"id": "a", "updatedAt": "2026-01-01T00:00:00Z", "messages": []any{}},
+			map[string]any{"id": "b", "updatedAt": "2026-01-01T00:00:00Z", "messages": []any{}},
+			map[string]any{"id": "c", "updatedAt": "2026-01-01T00:00:00Z", "messages": []any{}},
+		},
+	}
+	if err := Save(initial); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate another window adding a session the patching panel has not seen.
+	otherWindow := map[string]any{
+		"version": float64(1),
+		"sessions": []any{
+			map[string]any{"id": "other", "updatedAt": "2026-01-01T00:00:00Z", "messages": []any{}},
+		},
+	}
+	if err := Save(otherWindow); err != nil {
+		t.Fatal(err)
+	}
+	patch := map[string]any{
+		"patch":        true,
+		"sessionOrder": []any{"c", "b", "a"},
+		"sessions": []any{
+			map[string]any{"id": "a", "updatedAt": "2026-01-01T00:00:02Z", "messages": []any{}},
+		},
+	}
+	if err := Save(patch); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := Load()
+	if !ok {
+		t.Fatal("missing state")
+	}
+	if ordered := ids(got["sessions"]); len(ordered) != 4 || ordered[0] != "c" || ordered[1] != "b" || ordered[2] != "a" || ordered[3] != "other" {
+		t.Fatalf("patch reordered sessions: %v", ordered)
+	}
+}

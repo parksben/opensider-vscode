@@ -383,6 +383,9 @@ func Save(state map[string]any) error {
 	if state == nil {
 		return nil
 	}
+	if patch, _ := state["patch"].(bool); patch {
+		return SavePatch(state)
+	}
 	workspace, global := Split(state)
 
 	if err := saveMerged(paths.GlobalStatePath(), global, MergeGlobal); err != nil {

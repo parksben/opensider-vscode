@@ -317,7 +317,7 @@ func (h *Host) setHostState(state, errText string) {
 	h.hostState = state
 	providerID := h.activeProvider
 	h.mu.Unlock()
-	msg := map[string]any{"type": "status", "state": state}
+	msg := map[string]any{"type": "status", "state": state, "uiStatePatch": true}
 	if providerID != "" {
 		msg["providerId"] = providerID
 	}
@@ -365,10 +365,11 @@ func (h *Host) sendHello() {
 	}
 	h.mu.Unlock()
 	msg := map[string]any{
-		"type":      "hello",
-		"workspace": paths.WorkspaceDir(),
-		"agentPath": agentPath,
-		"version":   version.Display(),
+		"type":         "hello",
+		"workspace":    paths.WorkspaceDir(),
+		"agentPath":    agentPath,
+		"version":      version.Display(),
+		"uiStatePatch": true,
 	}
 	if providerID != "" {
 		msg["providerId"] = providerID
@@ -1393,7 +1394,7 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 			h.sendAgents()
 		}
 		if state != "" && state != "starting" {
-			h.send(map[string]any{"type": "status", "state": state})
+			h.send(map[string]any{"type": "status", "state": state, "uiStatePatch": true})
 		}
 		if state == "ready" {
 			h.sendModels()

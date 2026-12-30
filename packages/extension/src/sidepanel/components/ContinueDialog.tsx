@@ -41,7 +41,7 @@ export function ContinueDialog({
         installUrl ? (
           <RippleButton
             onClick={() => onOpenInstall(installUrl)}
-            className="rounded-md border border-[var(--line)] px-2.5 py-1.5 text-center text-[12px] text-[var(--text)]"
+            className="rounded-md cs-edge  px-2.5 py-1.5 text-center text-[12px] text-[var(--text)]"
           >
             {t(locale, "continueInstall")}
           </RippleButton>

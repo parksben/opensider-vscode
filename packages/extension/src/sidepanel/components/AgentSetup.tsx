@@ -19,7 +19,7 @@ function NoAgentSetup({ locale, onRetry }: { locale: Locale; onRetry: () => void
   const prompt = t(locale, "setupPrompt");
 
   return (
-    <div className="flex w-full flex-col gap-3 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-4 py-5">
+    <div className="flex w-full flex-col gap-3 rounded-xl cs-edge  bg-[var(--panel)] px-4 py-5">
       <p className="text-[13px] font-medium text-[var(--text)]">{t(locale, "setupTitle")}</p>
       <p className="text-[12.5px] leading-relaxed text-[var(--muted)]">{t(locale, "setupBody")}</p>
       <pre className="cs-setup-prompt overflow-x-auto whitespace-pre-wrap rounded-lg bg-[var(--code)] px-3 py-2 text-[11.5px] leading-relaxed text-[var(--text)]">
@@ -33,14 +33,14 @@ function NoAgentSetup({ locale, onRetry }: { locale: Locale; onRetry: () => void
               window.setTimeout(() => setCopied(false), 1500);
             });
           }}
-          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] px-3 py-1.5 text-[12px] text-[var(--text)]"
+          className="inline-flex items-center gap-1.5 rounded-full cs-edge  px-3 py-1.5 text-[12px] text-[var(--text)]"
         >
           {copied ? <Check size={12} /> : <Copy size={12} />}
           {t(locale, copied ? "setupCopied" : "setupCopy")}
         </RippleButton>
         <RippleButton
           onClick={onRetry}
-          className="rounded-full border border-[var(--line)] px-3 py-1.5 text-[12px] text-[var(--muted)]"
+          className="rounded-full cs-edge  px-3 py-1.5 text-[12px] text-[var(--muted)]"
         >
           {t(locale, "setupRescan")}
         </RippleButton>
@@ -84,7 +84,7 @@ export function AgentSetup({
         )}
 
         {connecting ? (
-          <div className="flex w-full flex-col items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-4 py-5">
+          <div className="flex w-full flex-col items-center gap-3 rounded-xl cs-edge  bg-[var(--panel)] px-4 py-5">
             <p className="text-[13px] text-[var(--text)]">
               {t(locale, "setupConnecting").replace("{name}", selected?.name ?? selectedId)}
             </p>
@@ -123,7 +123,7 @@ export function AgentSetup({
             )}
           </div>
         ) : scanning ? (
-          <div className="flex w-full flex-col items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--panel)] px-4 py-6 text-center">
+          <div className="flex w-full flex-col items-center gap-3 rounded-xl cs-edge  bg-[var(--panel)] px-4 py-6 text-center">
             <LoaderCircle size={16} className="animate-spin text-[var(--muted)]" />
             <p className="text-[12.5px] leading-relaxed text-[var(--muted)]">{t(locale, "setupScanning")}</p>
           </div>
@@ -135,7 +135,7 @@ export function AgentSetup({
               <RippleButton
                 key={agent.id}
                 onClick={() => onSelect(agent.id)}
-                className="w-full rounded-xl border border-[var(--line)] bg-[var(--panel)] px-4 py-3 text-[14px] font-medium text-[var(--text)] hover:bg-[var(--hover)]"
+                className="w-full rounded-xl cs-edge  bg-[var(--panel)] px-4 py-3 text-[14px] font-medium text-[var(--text)] hover:bg-[var(--hover)]"
               >
                 {agent.name}
               </RippleButton>

@@ -492,3 +492,20 @@ Publish cross-end queue mirroring (Feishu entries shown in the panel queue list)
 ## Release 0.6.7
 
 Publish Agent-initiated switching for Agent, model, reasoning effort, engine mode and permission mode with immediate next-turn UI sync, plus fast-failing session management commands with discoverable CLI help.
+
+## UI polish: list states, hairlines, and card actions
+
+- All list pages (Agents, Connectors, Scheduled tasks, Quick commands) use the same disabled language as the Agents page: a disabled card is slightly faded/grayscale as a whole.
+- Clickable elements share a neutral hover state (lighter neutral gray) and active state (slightly heavier neutral gray) with no color hue. Session rows keep their pseudo-element implementation rather than switching to a background utility.
+- Clickable elements keep the default cursor; do not show a pointer hand on hover.
+- Every 1px hairline border is rendered as a 0.5px inset box-shadow instead of a CSS border: cards, inputs, separators, menus, table cells, editor/preview chrome included.
+- Scheduled-task execution history: the two content column header bars have no bottom rule. The left history list defaults to 160px, is at least 160px, never exceeds 50% of the content width, and its drag clamping adapts to that range. Its row hover/active styling follows the session list.
+- Connector cards: action icon buttons have no gap between them; the action group has 24px spacing to the content and to the switch, and buttons exist only while the card is hovered (removed from layout and margins otherwise, while the switch keeps at least 24px from the content). Built-in connectors also expose the edit button, never show a delete button, and delete icons use the danger color.
+- Quick-command cards: content, hover-only action buttons and the switch sit on one row, vertically centered in the card, with 24px between each group.
+- Scheduled-task cards keep their current layout; only the bottom-right action buttons are shown on card hover.
+
+## Conversation latency and context-usage ring reliability (2026-12-30 continued)
+
+- The composer context-usage ring must reliably appear from Agent `usage_update` events and persist per conversation so reopening the panel keeps it.
+- Incremental state persistence and mirroring must not rewrite or resend unchanged large pinned transcripts; checkpoints/persists only carry changed sessions.
+- Host state patches must preserve multi-window workspace merge semantics, tombstones and the shared global preferences file.

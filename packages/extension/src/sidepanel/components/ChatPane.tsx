@@ -915,7 +915,7 @@ export function ChatPane({
     <div className="relative flex h-full min-h-0 flex-col">
       {dropping ? (
         <div className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-[var(--overlay)] p-4 backdrop-blur-[1px]">
-          <div className="flex h-full w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[var(--brass)] bg-[var(--panel)]/85 text-[var(--text)]">
+          <div className="flex h-full w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed [--cs-edge-color:var(--brass)] bg-[var(--panel)]/85 text-[var(--text)]">
             <FileDown size={28} className="text-[var(--brass)]" />
             <p className="text-[13px] font-medium">{label("dropToAttach")}</p>
           </div>
@@ -986,7 +986,7 @@ export function ChatPane({
                   stickToBottom(true);
                   setAwayFromBottom(false);
                 }}
-                className="cs-jump-bottom pointer-events-auto flex h-[39px] w-[39px] items-center justify-center rounded-full border border-[var(--line)] text-[var(--text)]"
+                className="cs-jump-bottom pointer-events-auto flex h-[39px] w-[39px] items-center justify-center rounded-full cs-edge  text-[var(--text)]"
               >
                 <ArrowDown size={15} />
               </IconButton>
@@ -1505,7 +1505,7 @@ const MessageThread = memo(function MessageThread({
                   ? "ring-1 ring-[var(--brass)]"
                   : isRunning || message.pending
                     ? "cursor-default"
-                    : "cursor-pointer hover:bg-[var(--user-hover)]"
+                    : "cursor-default hover:bg-[var(--user-hover)]"
               }`}
             >
               {userText || message.sender ? <UserRichText text={userText} prefix={message.sender} /> : null}
@@ -1637,7 +1637,7 @@ function AttachmentChips({
           <span
             key={item.path}
             title={fullTitle}
-            className="inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--panel-2)] py-0.5 pl-1.5 pr-1 text-[11px] text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"
+            className="inline-flex items-center gap-1 rounded-full cs-edge  bg-[var(--panel-2)] py-0.5 pl-1.5 pr-1 text-[11px] text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"
           >
             <RippleButton
               type="button"
@@ -1651,7 +1651,7 @@ function AttachmentChips({
               }}
               disabled={!(previewable || item.editorSelection)}
               className={`inline-flex items-center gap-1 rounded-full text-left ${
-                previewable || item.editorSelection ? "cursor-pointer" : "cursor-default"
+                previewable || item.editorSelection ? "cursor-default" : "cursor-default"
               }`}
             >
               <Icon size={12} className="shrink-0 opacity-80" />
@@ -1757,7 +1757,7 @@ function ModeSelect({
         ))}
       </button>
       {open ? (
-        <div className="absolute bottom-full left-0 z-[80] mb-1.5 w-64 overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--panel)] py-1 shadow-xl">
+        <div className="absolute bottom-full left-0 z-[80] mb-1.5 w-64 overflow-hidden rounded-lg cs-edge  bg-[var(--panel)] py-1 shadow-xl">
           {options.map((option) => {
             const Icon = option.icon;
             const active = option.id === mode;
@@ -1962,7 +1962,7 @@ function ModelSelect({
       </button>
       {open ? (
         <div
-          className="absolute right-0 bottom-full z-30 mb-1.5 flex w-max flex-col overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--panel)] shadow-xl"
+          className="absolute right-0 bottom-full z-30 mb-1.5 flex w-max flex-col overflow-hidden rounded-lg cs-edge  bg-[var(--panel)] shadow-xl"
           style={{ maxWidth: menuMax }}
         >
           <input
@@ -2043,7 +2043,7 @@ function ModelSelect({
           <OverlayScrollbar scrollerRef={listRef} />
           </div>
           {configs.length > 0 ? (
-            <div className="shrink-0 border-t border-[var(--line)] py-1">
+            <div className="shrink-0 cs-edge-t  py-1">
               {configs.map((option) => (
                 <ModelConfigRow key={option.id} option={option} onConfig={onConfig} />
               ))}

@@ -79,7 +79,7 @@ export function SendModeSelect({
       {open ? (
         // 与权限下拉同规：两行（名称 + 一句说明）。这一钮是行内第三个，面板最窄时
         // left-0 起排的 16rem 会顶出右边界，所以宽度再按视口夹一次。
-        <div className="absolute bottom-full left-0 z-[80] mb-1.5 w-64 max-w-[calc(100vw-4rem)] overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--panel)] py-1 shadow-xl">
+        <div className="absolute bottom-full left-0 z-[80] mb-1.5 w-64 max-w-[calc(100vw-4rem)] overflow-hidden rounded-lg cs-edge  bg-[var(--panel)] py-1 shadow-xl">
           {OPTIONS.map((option) => {
             const Icon = option.icon;
             const active = option.id === mode;

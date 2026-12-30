@@ -39,7 +39,7 @@ export const ActiveFileChip = memo(function ActiveFileChip({
   return (
     <span
       title={title}
-      className="inline-flex items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--panel-2)] py-0.5 pl-1.5 pr-1 text-[11px] text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"
+      className="inline-flex items-center gap-1 rounded-full cs-edge  bg-[var(--panel-2)] py-0.5 pl-1.5 pr-1 text-[11px] text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"
     >
       <RippleButton
         type="button"

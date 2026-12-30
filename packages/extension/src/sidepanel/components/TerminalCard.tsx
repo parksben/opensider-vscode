@@ -109,7 +109,7 @@ export function TerminalCard({
   };
 
   return (
-    <section className="group/terminal my-1 overflow-hidden border border-[var(--line)]">
+    <section className="group/terminal my-1 overflow-hidden cs-edge ">
       <div className="flex items-start gap-1.5 px-2 py-1.5">
         <span className="inline-flex h-6 w-3 shrink-0 items-center justify-center text-[var(--muted)]">
           {running ? (
@@ -153,7 +153,7 @@ export function TerminalCard({
         <pre
           ref={bodyRef}
           onScroll={onScroll}
-          className="cs-fold-scroll overflow-auto whitespace-pre-wrap break-words border-t border-[var(--line)] px-2 py-1.5 font-[var(--vscode-editor-font-family)] text-[11px] leading-relaxed text-[var(--muted)]"
+          className="cs-fold-scroll overflow-auto whitespace-pre-wrap break-words cs-edge-t  px-2 py-1.5 font-[var(--vscode-editor-font-family)] text-[11px] leading-relaxed text-[var(--muted)]"
         >
           {output}
         </pre>

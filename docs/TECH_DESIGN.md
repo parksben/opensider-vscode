@@ -527,3 +527,17 @@ Publish cross-end queue mirroring (Feishu entries shown in the panel queue list)
 ## Release 0.6.7
 
 Publish the Agent session-switching tools (mode/permission support end to end) and fast-failing session management commands; verify with the Go suites and composer capability checks.
+
+## UI polish implementation notes
+
+- Neutral interaction tokens: `--hover` is the lighter neutral gray overlay and `--hover-strong` the slightly heavier active/selected overlay, both with equal RGB channels in dark and light themes. Session rows use `::before` with `--hover` for hover and `--hover-strong` for selected so no `bg-*` utility is needed.
+- Hairlines: a `.cs-edge` family draws `inset ... 0.5px var(--cs-edge-color)` and composes `--tw-shadow` / ring variables. `--cs-edge-color` defaults to `var(--line)` and is overridden with arbitrary-property classes for focus/hover colors. Markdown, composer, datepicker, preview and editor CSS use equivalent 0.5px inset shadows (deliberate 2px dashed dropzone and 3px blockquote rules stay as-is).
+- Default cursor: a global rule sets `cursor: default` on buttons, role=button/switch/menuitem/tab elements, anchors and `.cursor-pointer`; existing pointer utilities are replaced. Resize handles keep `col-resize` and the image preview stage keeps grab/grabbing.
+- Disabled list cards use `opacity-75` consistently with the Agents page. Connector/quick card action groups are hover-only with 24px spacing; quick command cards place content, actions and switch on one vertically centered row; scheduled-task cards keep their layout and reveal their bottom-right actions only on hover.
+- Cron history rows reuse session-row pseudo-element hover/active styling, the split defaults to 160px (min 160px, max 50% of content), and the two header bars drop their bottom rule.
+
+## Conversation latency and context-usage ring reliability
+
+- Workspace IndexedDB cache stores `meta` plus one record per session under the workspace-scoped key; legacy single-record entries migrate on first load. Panel persistence tracks cheap per-session fingerprints and calls `saveStatePatch` with only changed sessions plus the full id order.
+- `ui.state.set` gains `patch: true` + `sessionOrder`; Host `uistate.SavePatch` splits global/workspace settings, merges global preferences via `MergeGlobal`, reads only the workspace index (never hydrating unchanged bodies), merges changed sessions with tombstones/multi-window newest-wins rules into the index, preserves the writing window's `sessionOrder` (appending sessions only another window knows about), writes only changed `sessions/<id>.json` bodies, and prunes orphans. Legacy full saves remain supported; `TestPatchUpdatesOnlyChangedSessions` and `TestPatchPreservesSessionOrder` cover the changed-body, tombstone and ordering contracts.
+- Host `hello`/`status` advertise `uiStatePatch`; the panel falls back to full state for older hosts. Context usage is persisted as `contextUsageBySession` in the mirrored state and restored by `fromPersisted`, and the panel round-trips it through patches so the ring survives reloads.
