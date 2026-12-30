@@ -334,6 +334,15 @@ export type ConnectorJournalEvent = {
   removedChatIds?: string[];
 };
 
+export type ConnectorQueuedMessage = {
+  sessionId?: string;
+  messageId: string;
+  text: string;
+  source?: string;
+  attachments?: ConnectorJournalAttachment[];
+  revision?: number;
+};
+
 export type ConnectorOnboarding = {
   connector: "feishu" | "meegle";
   step: string;
@@ -785,6 +794,7 @@ export type HostToExt =
       secretBackend: string;
       feishu: { bindings: FeishuBinding[]; state: FeishuState | null; enabled: boolean };
       journals: Record<string, ConnectorJournalEvent[]>;
+      queues?: Record<string, ConnectorQueuedMessage[]>;
       onboarding?: ConnectorOnboarding | null;
       daemon?: DaemonStatus;
     }
