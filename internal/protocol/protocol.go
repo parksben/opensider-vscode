@@ -5,6 +5,8 @@
 // 所以不在这里。
 package protocol
 
+import "strings"
+
 // HostName 只用于日志与诊断：VS Code 直接以子进程方式启动宿主，
 // 不走 Chrome 的 Native Messaging 注册。
 const HostName = "com.opensider.vscode.host"
@@ -36,6 +38,23 @@ const (
 	PolicyAuto       AgentPolicy = "auto"
 	PolicyUnattended AgentPolicy = "unattended"
 )
+
+// NormalizeAgentPolicy trims and lowercases a permission policy token and reports whether
+// it is one of the four supported values.
+func NormalizeAgentPolicy(raw string) (AgentPolicy, bool) {
+	value := AgentPolicy(strings.ToLower(strings.TrimSpace(raw)))
+	switch value {
+	case PolicyAsk, PolicyWorkspace, PolicyAuto, PolicyUnattended:
+		return value, true
+	default:
+		return "", false
+	}
+}
+
+// AgentPolicyValues returns the canonical permission policy ids in UI order.
+func AgentPolicyValues() []string {
+	return []string{string(PolicyAsk), string(PolicyWorkspace), string(PolicyAuto), string(PolicyUnattended)}
+}
 
 type AgentMark string
 

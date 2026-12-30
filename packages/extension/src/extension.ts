@@ -1067,10 +1067,27 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
     const hasReadyWebview =
       (Boolean(this.view) && this.viewReady) || (Boolean(this.panel) && this.panelReady);
     if (!hasReadyWebview) {
+      if (this.failUnhandledSessionCommand(message)) return;
       this.queue.push(message);
       return;
     }
     this.postToWebview(message);
+  }
+
+  /** Refuse panel-dependent session commands immediately when no webview can run them. */
+  private failUnhandledSessionCommand(message: unknown): boolean {
+    const hostMessage =
+      message && typeof message === "object"
+        ? (message as { type?: string; message?: { type?: string; id?: string } })
+        : undefined;
+    if (hostMessage?.type !== "host" || hostMessage.message?.type !== "sessions.command") return false;
+    this.host.send({
+      type: "sessions.commandResult",
+      id: hostMessage.message.id ?? "",
+      ok: false,
+      error: "OpenSider panel is not open; open the OpenSider panel to use session management commands. config/switch work without the panel.",
+    });
+    return true;
   }
 
   /** A disposed/reloading webview rejects the send; that must not become an unhandled rejection. */
@@ -1084,6 +1101,10 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
       // Session commands must run exactly once even when both view and detached panel exist.
       if (this.panel && this.panelReady) targets.push(this.panel.webview);
       else if (this.view && this.viewReady) targets.push(this.view.webview);
+      else {
+        this.failUnhandledSessionCommand(message);
+        return;
+      }
     } else {
       if (this.view && this.viewReady) targets.push(this.view.webview);
       if (this.panel && this.panelReady) targets.push(this.panel.webview);

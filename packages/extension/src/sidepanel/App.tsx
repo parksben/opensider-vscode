@@ -186,6 +186,10 @@ function selectableFallback(sessions: Session[]): { sessions: Session[]; selecte
   return { sessions: [...sessions, created], selectedId: created.id };
 }
 
+function isAgentPolicyValue(value: unknown): value is AgentMode {
+  return value === "ask" || value === "workspace" || value === "auto" || value === "unattended";
+}
+
 export function App() {
   const [hydrated, setHydrated] = useState(false);
   const replayReadyRef = useRef(false);
@@ -985,6 +989,7 @@ export function App() {
     modelId?: string;
     optionValues?: Record<string, string> | null;
     modeId?: string;
+    policy?: AgentMode;
     revision?: number;
   };
 
@@ -1012,11 +1017,6 @@ export function App() {
     if (typeof patch.revision === "number") {
       next = { ...next, configRevision: patch.revision };
     }
-    if (patch.modeId && provider) {
-      const modes = { ...agentModeByProviderRef.current, [provider]: patch.modeId };
-      agentModeByProviderRef.current = modes;
-      setAgentModeByProvider(modes);
-    }
     if (next !== existing) {
       sessionsRef.current = sessionsRef.current.map((session) => (session.id === sessionId ? next : session));
       setSessions((current) => current.map((session) => (session.id === sessionId ? next : session)));
@@ -1038,12 +1038,41 @@ export function App() {
       selectedModelRef.current = "";
       setSelectedModelId("");
     }
-    if (patch.modeId) setAgentModeId(patch.modeId);
+    if (patch.modeId) {
+      setAgentModeId(patch.modeId);
+      if (provider) {
+        const modes = { ...agentModeByProviderRef.current, [provider]: patch.modeId };
+        agentModeByProviderRef.current = modes;
+        setAgentModeByProvider(modes);
+      }
+    }
+    if (patch.policy && isAgentPolicyValue(patch.policy)) {
+      agentModeRef.current = patch.policy;
+      setAgentMode(patch.policy);
+    }
     if (providerChanged || patch.optionValues !== undefined) appliedAgentOptionRef.current.clear();
     if (providerChanged && provider) {
       if (existing.feishuMain) ensureProviderConnected(provider);
       else if (runningIdsRef.current.has(sessionId)) ensureProviderConnected(provider);
       else bindSessionIfNeeded(sessionId);
+    }
+  };
+
+  const adoptExecutionConfig = (sessionId: string, modeId?: string, policy?: unknown) => {
+    if (sessionId !== selectedIdRef.current) return;
+    const session = sessionsRef.current.find((item) => item.id === sessionId);
+    const provider = session?.providerId || selectedProviderRef.current;
+    if (modeId && provider) {
+      if (agentModeByProviderRef.current[provider] !== modeId) {
+        const modes = { ...agentModeByProviderRef.current, [provider]: modeId };
+        agentModeByProviderRef.current = modes;
+        setAgentModeByProvider(modes);
+      }
+      setAgentModeId(modeId);
+    }
+    if (isAgentPolicyValue(policy)) {
+      agentModeRef.current = policy;
+      setAgentMode(policy);
     }
   };
 
@@ -1681,11 +1710,13 @@ export function App() {
     const existingRevision=sessionsRef.current.find((s)=>s.id===binding.sessionId)?.historyRevision ?? 0;
     if ((binding.historyRevision ?? 0)<existingRevision) return;
     const providerId = binding.providerId || binding.acpSessionProvider || "";
-    if (binding.optionValues || binding.providerId || binding.modelId) {
+    if (binding.optionValues || binding.providerId || binding.modelId || binding.modeId || binding.policy) {
       applySessionConfigPatch(binding.sessionId, {
         providerId: providerId || undefined,
         modelId: binding.modelId || undefined,
         optionValues: binding.optionValues,
+        modeId: binding.modeId || undefined,
+        policy: isAgentPolicyValue(binding.policy) ? binding.policy : undefined,
         revision: binding.configRevision,
       });
     }
@@ -1810,16 +1841,38 @@ export function App() {
       }
       return list;
     });
-    if (next.feishu.enabled && next.feishu.state?.mainProviderId) {
+    if (next.feishu.enabled && next.feishu.state) {
       const state = next.feishu.state;
-      queueMicrotask(() =>
-        applySessionConfigPatch("feishu-main", {
-          providerId: state.mainProviderId,
-          modelId: state.mainModelId,
-          optionValues: state.mainOptionValues,
-          revision: state.mainConfigRevision,
-        }),
-      );
+      adoptExecutionConfig("feishu-main", state.mainModeId || undefined, state.mainPolicy);
+      if (state.mainProviderId) {
+        queueMicrotask(() =>
+          applySessionConfigPatch("feishu-main", {
+            providerId: state.mainProviderId,
+            modelId: state.mainModelId,
+            optionValues: state.mainOptionValues,
+            modeId: state.mainModeId || undefined,
+            policy: isAgentPolicyValue(state.mainPolicy) ? state.mainPolicy : undefined,
+            revision: state.mainConfigRevision,
+          }),
+        );
+      }
+      for (const [sessionId, cfg] of Object.entries(state.panelConfigs ?? {})) {
+        if (!cfg) continue;
+        adoptExecutionConfig(sessionId, cfg.modeId || undefined, cfg.policy);
+        queueMicrotask(() =>
+          applySessionConfigPatch(sessionId, {
+            providerId: cfg.providerId || undefined,
+            modelId: cfg.modelId || undefined,
+            optionValues: cfg.optionValues,
+            modeId: cfg.modeId || undefined,
+            policy: isAgentPolicyValue(cfg.policy) ? cfg.policy : undefined,
+            revision: cfg.configRevision,
+          }),
+        );
+      }
+    }
+    for (const binding of next.feishu.bindings ?? []) {
+      adoptExecutionConfig(binding.sessionId, binding.modeId || undefined, binding.policy);
     }
   };
 
@@ -1880,12 +1933,51 @@ export function App() {
     const data = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
     if (event === "feishu.executionConfig") {
       const sessionId = typeof data.sessionId === "string" ? data.sessionId : "";
-      const session = sessionsRef.current.find((s) => s.id === sessionId);
-      const provider = session?.providerId;
-      if (provider && typeof data.modeId === "string") {
-        setAgentModeByProvider((current) => current[provider] === data.modeId ? current : {...current,[provider]: data.modeId as string});
-        if (sessionId === selectedIdRef.current) setAgentModeId(data.modeId);
-      }
+      if (!sessionId) return;
+      const modeId = typeof data.modeId === "string" ? data.modeId : "";
+      const policy = isAgentPolicyValue(data.policy) ? data.policy : undefined;
+      adoptExecutionConfig(sessionId, modeId || undefined, policy);
+      setConnectorsData((current) => {
+        if (!current?.feishu.state) return current;
+        const state = current.feishu.state;
+        if (sessionId === "feishu-main") {
+          return {
+            ...current,
+            feishu: {
+              ...current.feishu,
+              state: {
+                ...state,
+                mainModeId: modeId || state.mainModeId,
+                mainPolicy: policy || state.mainPolicy,
+              },
+            },
+          };
+        }
+        const bindings = current.feishu.bindings.map((binding) =>
+          binding.sessionId === sessionId
+            ? { ...binding, modeId: modeId || binding.modeId, policy: policy || binding.policy }
+            : binding,
+        );
+        const panelConfigs = { ...(state.panelConfigs ?? {}) };
+        if (panelConfigs[sessionId] || !bindings.some((binding) => binding.sessionId === sessionId)) {
+          const previous = panelConfigs[sessionId];
+          panelConfigs[sessionId] = {
+            ...(previous ?? { sessionId }),
+            sessionId,
+            modeId: modeId || previous?.modeId,
+            policy: policy || previous?.policy,
+            updatedAt: Date.now(),
+          };
+        }
+        return {
+          ...current,
+          feishu: {
+            ...current.feishu,
+            bindings,
+            state: { ...state, panelConfigs },
+          },
+        };
+      });
       return;
     }
     if (event === "feishu.queued") {
@@ -2015,35 +2107,89 @@ export function App() {
       const sessionId = typeof data.sessionId === "string" ? data.sessionId : "";
       if (!sessionId) return;
       const revision = typeof data.revision === "number" ? data.revision : undefined;
+      const providerId = typeof data.providerId === "string" ? data.providerId : undefined;
+      const modelId = typeof data.modelId === "string" ? data.modelId : undefined;
+      const optionValues =
+        data.optionValues && typeof data.optionValues === "object"
+          ? (data.optionValues as Record<string, string>)
+          : undefined;
+      const modeId = typeof data.modeId === "string" ? data.modeId : undefined;
+      const policy = isAgentPolicyValue(data.policy) ? data.policy : undefined;
+      const availableModes = Array.isArray(data.availableModes)
+        ? (data.availableModes as unknown[]).filter((item): item is string => typeof item === "string")
+        : undefined;
       applySessionConfigPatch(sessionId, {
-        providerId: typeof data.providerId === "string" ? data.providerId : undefined,
-        modelId: typeof data.modelId === "string" ? data.modelId : undefined,
-        optionValues:
-          data.optionValues && typeof data.optionValues === "object"
-            ? (data.optionValues as Record<string, string>)
-            : undefined,
+        providerId,
+        modelId,
+        optionValues,
+        modeId,
+        policy,
         revision,
       });
       setConnectorsData((current) => {
         if (!current?.feishu.state) return current;
+        const state = current.feishu.state;
         if (sessionId === "feishu-main") {
           return {
             ...current,
             feishu: {
               ...current.feishu,
               state: {
-                ...current.feishu.state,
-                mainProviderId: typeof data.providerId === "string" ? data.providerId : current.feishu.state.mainProviderId,
-                mainModelId: typeof data.modelId === "string" ? data.modelId : current.feishu.state.mainModelId,
-                mainOptionValues:
-                  data.optionValues && typeof data.optionValues === "object"
-                    ? (data.optionValues as Record<string, string>)
-                    : current.feishu.state.mainOptionValues,
+                ...state,
+                mainProviderId: providerId ?? state.mainProviderId,
+                mainModelId: modelId ?? state.mainModelId,
+                mainOptionValues: optionValues ?? state.mainOptionValues,
+                mainModeId: modeId ?? state.mainModeId,
+                mainPolicy: policy ?? state.mainPolicy,
+                mainAvailableModes: availableModes ?? state.mainAvailableModes,
+                mainConfigRevision: revision ?? state.mainConfigRevision,
               },
             },
           };
         }
-        return current;
+        const hasBinding = current.feishu.bindings.some((binding) => binding.sessionId === sessionId);
+        const bindings = hasBinding
+          ? current.feishu.bindings.map((binding) =>
+              binding.sessionId === sessionId
+                ? {
+                    ...binding,
+                    providerId: providerId ?? binding.providerId,
+                    modelId: modelId ?? binding.modelId,
+                    optionValues: optionValues ?? binding.optionValues,
+                    modeId: modeId ?? binding.modeId,
+                    policy: policy ?? binding.policy,
+                    availableModes: availableModes ?? binding.availableModes,
+                    configRevision: revision ?? binding.configRevision,
+                  }
+                : binding,
+            )
+          : current.feishu.bindings;
+        const previous = state.panelConfigs?.[sessionId];
+        const panelConfigs = hasBinding
+          ? state.panelConfigs
+          : {
+              ...(state.panelConfigs ?? {}),
+              [sessionId]: {
+                ...(previous ?? { sessionId }),
+                sessionId,
+                providerId: providerId ?? previous?.providerId,
+                modelId: modelId ?? previous?.modelId,
+                optionValues: optionValues ?? previous?.optionValues,
+                modeId: modeId ?? previous?.modeId,
+                policy: policy ?? previous?.policy,
+                availableModes: availableModes ?? previous?.availableModes,
+                configRevision: revision ?? previous?.configRevision,
+                updatedAt: Date.now(),
+              },
+            };
+        return {
+          ...current,
+          feishu: {
+            ...current.feishu,
+            bindings,
+            state: { ...state, panelConfigs },
+          },
+        };
       });
       return;
     }
@@ -2150,6 +2296,7 @@ export function App() {
         modelId: msg.modelId,
         optionValues: msg.optionValues,
         modeId: msg.modeId,
+        policy: isAgentPolicyValue(msg.policy) ? msg.policy : undefined,
         revision: msg.revision,
       });
       return;
@@ -3582,6 +3729,16 @@ export function App() {
       setSelectedModelId("");
     }
     if (provider) ensureProviderConnected(provider);
+    const state = connectorsDataRef.current?.feishu.state;
+    if (selectedId === "feishu-main" || session.feishuMain) {
+      adoptExecutionConfig(selectedId, state?.mainModeId || undefined, state?.mainPolicy);
+    } else {
+      const binding = connectorsDataRef.current?.feishu.bindings.find((item) => item.sessionId === selectedId);
+      const panelConfig = state?.panelConfigs?.[selectedId];
+      const modeId = binding?.modeId || panelConfig?.modeId;
+      const policy = binding?.policy || panelConfig?.policy;
+      if (modeId || policy) adoptExecutionConfig(selectedId, modeId || undefined, policy);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId]);
 
@@ -3625,6 +3782,8 @@ export function App() {
       modelId: model || undefined,
       optionValues: sessionOptionValues(selected, provider, model),
       modeId: agentModeByProvider[provider] || undefined,
+      policy: connectorsDataRef.current?.feishu.state ? agentMode : undefined,
+      availableModes: agentModes.map((mode) => mode.id).filter(Boolean),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -3635,6 +3794,8 @@ export function App() {
     selectedModelId,
     selectedProviderId,
     agentModeByProvider,
+    agentMode,
+    agentModes,
   ]);
 
   // 自动连接：判定会因为「快照里的四种料」变化而重判——hydration 完成、引导状态与记得的
@@ -3715,6 +3876,7 @@ export function App() {
       providerId: provider, modelId: model, policy: agentModeRef.current,
       modeId: agentModeByProviderRef.current[provider] || "",
       optionValues: sessionOptionValues(session, provider, model),
+      availableModes: agentModes.map((mode) => mode.id).filter(Boolean),
     }) as {revision?: number};
     if (result?.revision != null) setSessionRevision(session.id, result.revision);
   };
@@ -4331,9 +4493,15 @@ export function App() {
   useEffect(() => {
     if (!hydrated || !selected) return;
     const provider = selected.providerId || selectedProviderId;
-    if (!selected.feishuMain && !connectorsData?.feishu.bindings.some((b) => b.sessionId === selected.id)) return;
-    void connectorCommand("feishu.executionConfig", {sessionId: selected.id, modeId: agentModeByProvider[provider] || "", policy: agentMode}).catch(() => undefined);
-  }, [hydrated, selected?.id, selected?.providerId, selectedProviderId, agentModeByProvider, agentMode, connectorsData?.feishu.bindings]);
+    if (!provider) return;
+    const availableModes = agentModes.map((mode) => mode.id).filter(Boolean);
+    void connectorCommand("feishu.executionConfig", {
+      sessionId: selected.id,
+      modeId: agentModeByProvider[provider] || "",
+      policy: agentMode,
+      availableModes,
+    }).catch(() => undefined);
+  }, [hydrated, selected?.id, selected?.providerId, selectedProviderId, agentModeByProvider, agentMode, agentModes]);
 
   const onAgentModeId = (modeId: string) => {
     setAgentModeId(modeId);
