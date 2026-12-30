@@ -1892,6 +1892,15 @@ export function App() {
       if (sessionId && messageId) updateSessionMessages(sessionId,(messages)=>messages.some((m)=>m.id===messageId)?messages:[...messages,{...createUserMessage(typeof data.text === "string"?data.text:"",[]),id:messageId,pending:true}]);
       return;
     }
+    if (event === "feishu.queuedCleared") {
+      const sessionId = typeof data.sessionId === "string" ? data.sessionId : "";
+      const ids = Array.isArray(data.messageIds) ? (data.messageIds as unknown[]).filter((id): id is string => typeof id === "string") : [];
+      if (sessionId && ids.length) {
+        const cleared = new Set(ids);
+        updateSessionMessages(sessionId, (messages) => messages.map((m) => (cleared.has(m.id) ? { ...m, pending: false } : m)));
+      }
+      return;
+    }
     if (event === "feishu.historyReset") {
       const sessionId = typeof data.sessionId === "string" ? data.sessionId : "";
       const revision = typeof data.revision === "number" ? data.revision : 0;
@@ -2160,7 +2169,7 @@ export function App() {
             ? "connectorsGroupCreateFailed"
             : msg.command === "feishu.dissolve"
               ? "connectorsDissolveFailed"
-              : msg.command === "feishu.mainPrompt"
+              : msg.command === "feishu.mainPrompt" || msg.command === "feishu.panelPrompt"
               ? "connectorsMainSendFailed"
               : msg.command === "save"
                 ? "connectorsSaveFailed"
@@ -2168,7 +2177,7 @@ export function App() {
                   ? "connectorsDeleteFailed"
                   : "connectorsConnectFailed";
         const error = new Error(connectorErrorText(localeRef.current, msg.error, fallbackKey));
-        if (msg.command === "feishu.mainPrompt") setError(error.message);
+        if (msg.command === "feishu.mainPrompt" || msg.command === "feishu.panelPrompt") setError(error.message);
         pending.reject(error);
       }
       return;
@@ -3633,18 +3642,24 @@ export function App() {
 
   const daemonSession = (session: Session | undefined) => Boolean(session?.feishuMain || connectorsDataRef.current?.feishu.bindings.some((b) => b.sessionId === session?.id));
   const daemonHistory = (messages: ChatMessage[]) => messages.filter((m) => !m.pending && !m.awaitingSteer).map((m) => ({type: "message", id: m.id, role: m.role, text: textOf(m.content), attachments: m.attachments?.map((a) => ({path: a.path, name: a.name})), createdAt: m.createdAt.toISOString()}));
-  const sendDaemonTurn = async (session: Session, user: ChatMessage, reset = false, prior = session.messages) => {
+  // The daemon owns the journal revision: adopt what it returns instead of guessing locally.
+  const setSessionRevision = (sessionId: string, revision: number) => {
+    sessionsRef.current = sessionsRef.current.map((s) => (s.id === sessionId ? { ...s, historyRevision: revision } : s));
+    setSessions(sessionsRef.current);
+  };
+  const sendDaemonTurn = async (session: Session, user: ChatMessage, reset = false, prior = session.messages, options: { interrupt?: boolean } = {}) => {
     const provider = session.providerId || selectedProviderRef.current;
     const model = modelForSession(session, provider, selectedModelByProviderRef.current);
     const result = await connectorCommand("feishu.panelPrompt", {
       sessionId: session.id, messageId: user.id, text: textOf(user.content),
       attachments: user.attachments?.map((a) => ({path:a.path,name:a.name})),
       history: daemonHistory(prior), reset, revision: session.historyRevision ?? 0,
+      interrupt: options.interrupt === true,
       providerId: provider, modelId: model, policy: agentModeRef.current,
       modeId: agentModeByProviderRef.current[provider] || "",
       optionValues: sessionOptionValues(session, provider, model),
     }) as {revision?: number};
-    if (result?.revision != null) patchSession(session.id, (s) => ({...s, historyRevision: result.revision}));
+    if (result?.revision != null) setSessionRevision(session.id, result.revision);
   };
 
   const sendToSession = (
@@ -3687,7 +3702,9 @@ export function App() {
       updateSessionMessages(localId, (current) => [...current, user]);
     }
     if (session && daemonSession(session)) {
-      void sendDaemonTurn(session, user).catch((error: unknown) => {
+      // 「立即发送」/打断：daemon 先取消当前轮并清掉它那边的排队，再入队新消息，顺序由 daemon 保证。
+      const interrupt = options.immediate === true || options.interrupt === true;
+      void sendDaemonTurn(session, user, false, session.messages, { interrupt }).catch((error: unknown) => {
         setError(error instanceof Error ? error.message : String(error));
         updateSessionMessages(localId, (messages) => messages.filter((m) => m.id !== user.id));
       });
@@ -3800,10 +3817,12 @@ export function App() {
     const sessionProvider = session?.providerId || selectedProviderRef.current;
     const activeAcpId = binding?.acpId || (session ? boundAcpId(session, sessionProvider) : undefined);
     const providerChangedDuringTurn = Boolean(binding && binding.providerId !== sessionProvider);
+    const daemon = session ? daemonSession(session) : false;
     const steer =
       running &&
       !providerChangedDuringTurn &&
       steerAvailable &&
+      !daemon &&
       !session?.feishuMain &&
       item.attachments.length === 0 &&
       !wrapUserPrompt(item.text, item.attachments, skillsRef.current).skillPrefix;
@@ -4292,10 +4311,17 @@ export function App() {
     const session = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
     if (!session) return;
     if (daemonSession(session)) {
-      finishTurn(session.id);
-      void connectorCommand("feishu.mainCancel", { sessionId: session.id }).catch((err: unknown) => {
-        setError(err instanceof Error ? err.message : String(err));
-      });
+      // 不预设打断成功：等 daemon 确认取消（含等待旧一轮收尾）后再清掉运行态。
+      const target = session.id;
+      setError(undefined);
+      void connectorCommand("feishu.mainCancel", { sessionId: target, waitMs: 5000 })
+        .then((result: unknown) => {
+          const ack = (result && typeof result === "object" ? result : {}) as { cancelled?: boolean; reason?: string };
+          if (ack.cancelled || ack.reason === "idle") finishTurn(target);
+        })
+        .catch((err: unknown) => {
+          setError(err instanceof Error ? err.message : String(err));
+        });
       return;
     }
     const activeAcpId =
@@ -4808,7 +4834,7 @@ export function App() {
     const prior = source.messages.slice(0, userIndex);
     const user = {...replacement, id: crypto.randomUUID(), createdAt: new Date()};
     const retiredAcpIds=resetReplayState(source);
-    const updated = {...source, messages:[...prior,user], acpSessionId:undefined, acpByProvider:undefined, retiredAcpIds, todos:[], artifacts:[], historyRevision:(source.historyRevision ?? 0)+1, updatedAt:new Date().toISOString()};
+    const updated = {...source, messages:[...prior,user], acpSessionId:undefined, acpByProvider:undefined, retiredAcpIds, todos:[], artifacts:[], updatedAt:new Date().toISOString()};
     sessionsRef.current=sessionsRef.current.map((s) => s.id===source.id ? updated : s);
     setSessions(sessionsRef.current);
     setReplaySeq((value) => value+1);
@@ -4868,9 +4894,9 @@ export function App() {
     const { prior } = target;
     if (daemonSession(source)) {
       const retiredAcpIds=resetReplayState(source);
-      const updated={...source,messages:prior,acpSessionId:undefined,acpByProvider:undefined,retiredAcpIds,historyRevision:(source.historyRevision ?? 0)+1,todos:[],artifacts:[]};
+      const updated={...source,messages:prior,acpSessionId:undefined,acpByProvider:undefined,retiredAcpIds,todos:[],artifacts:[]};
       sessionsRef.current=sessionsRef.current.map((s)=>s.id===source.id?updated:s);setSessions(sessionsRef.current);
-      void connectorCommand("feishu.panelPrompt",{sessionId:source.id,reset:true,revision:source.historyRevision ?? 0,history:daemonHistory(prior)}).catch((error)=>{sessionsRef.current=sessionsRef.current.map((s)=>s.id===source.id?source:s);setSessions(sessionsRef.current);setError(String(error));});
+      void connectorCommand("feishu.panelPrompt",{sessionId:source.id,reset:true,revision:source.historyRevision ?? 0,history:daemonHistory(prior)}).then((result)=>{const revision=(result as {revision?: number}|undefined)?.revision; if (revision != null) setSessionRevision(source.id, revision);}).catch((error)=>{sessionsRef.current=sessionsRef.current.map((s)=>s.id===source.id?source:s);setSessions(sessionsRef.current);setError(String(error));});
       return true;
     }
     const retiredAcpIds=resetReplayState(source);
