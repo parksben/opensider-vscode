@@ -233,7 +233,15 @@ func ConnectorDaemonLogPath() string {
 	return filepath.Join(ConnectorsDir(), "daemon.log")
 }
 func ConnectorDaemonSocketPath() string {
-	return filepath.Join(ConnectorsDir(), "daemon.sock")
+	path := filepath.Join(ConnectorsDir(), "daemon.sock")
+	if len(path) <= 96 {
+		return path
+	}
+	// Unix socket addresses are limited (~104 bytes on macOS, 108 on Linux). Deep home
+	// directories fall back to a short deterministic alias that both sides derive from
+	// the same default path.
+	sum := sha256.Sum256([]byte(path))
+	return filepath.Join(os.TempDir(), "osd-"+hex.EncodeToString(sum[:8])+".sock")
 }
 func ConnectorDaemonAddrPath() string {
 	return filepath.Join(ConnectorsDir(), "daemon.addr")
