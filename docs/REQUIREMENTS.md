@@ -509,3 +509,8 @@ Publish Agent-initiated switching for Agent, model, reasoning effort, engine mod
 - The composer context-usage ring must reliably appear from Agent `usage_update` events and persist per conversation so reopening the panel keeps it.
 - Incremental state persistence and mirroring must not rewrite or resend unchanged large pinned transcripts; checkpoints/persists only carry changed sessions.
 - Host state patches must preserve multi-window workspace merge semantics, tombstones and the shared global preferences file.
+
+## Scheduled-task idle timeout (2026-12-31)
+
+- A scheduled-task run must be cancelled only after a continuous period of silence (default 5 minutes) with no streamed output, tool activity or Agent interaction request, not after a fixed wall-clock duration from prompt start; long tasks that keep producing output or tool updates must be allowed to finish.
+- When the idle watchdog fires, the run still records `execution timed out`; a user stop still records `run interrupted`.
