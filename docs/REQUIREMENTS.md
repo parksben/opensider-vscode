@@ -561,4 +561,4 @@ Publish Agent-initiated switching for Agent, model, reasoning effort, engine mod
 
 ## Session state preservation and recovery (2026-12-31)
 
-- A partial webview cache or older window state must never delete Host-mirrored sessions. Host workspace saves union sessions by id with deletion tombstones; a local cache that is a strict subset of Host history yields to the richer Host mirror, and missing history-bearing sessions are merged without overwriting live local sessions or running turns.
+- A partial webview cache or older window state must never delete Host-mirrored sessions. Host workspace saves union sessions by id with deletion tombstones; a local cache that is a strict subset of Host history yields to the richer Host mirror, and missing history-bearing sessions are merged without overwriting live local sessions or running turns. A stale replayed mirror must not reset panel UI state (drawer pin, active tab, draft) or unarchive ordinary archived sessions when the missing history is already represented locally; only metadata-only recovery placeholders are upgraded in place from host transcripts.
