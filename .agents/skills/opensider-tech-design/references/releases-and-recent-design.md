@@ -205,3 +205,9 @@ Publish the Agent session-switching tools (mode/permission support end to end) a
 ## Session state preservation and recovery (2026-12-31)
 
 - Workspace-split `uistate` (`MergeWorkspace` and `writeIndexPatch`) unions sessions by id and carries `deletedSessions` tombstones, so an omitted session in a patch cannot remove files. The shared `host-mirror.ts` now adds `hostAddsHistory` to prefer a strictly richer Host mirror over a partial local cache even when the local `savedAt` is newer, and `mergeMissingHostSessions` (in `recovery-merge.ts`) heals missing history-bearing/pinned/recoveryPending sessions on mirror rejection or hydration without replacing live sessions. `acceptHostMirror` evaluates `hostAddsHistory` against live memory and only for session IDs the panel does not already know, so an older replayed mirror cannot reset panel UI state; same-id metadata-only `recoveryPending` placeholders are upgraded in place by `mergeMissingHostSessions` when the host transcript is available.
+
+## 2026-12-31 design notes
+
+- Panel state drops the persisted `agentMode` policy field; legacy JSON is tolerated and ignored. `agentModeByProvider` remains the Agent-mode memory. Host/daemon policy defaults become empty for panel paths and explicit Feishu/automation/utility/title paths remain unchanged.
+- ACP `configOptions` category `permissions` options already forwarded by Host `pushableOptions` are now rendered by `PermissionOptionSelect` and applied through `agent.setOption`/daemon `OptionValues`.
+- Automation notification config is persisted per job (`notify.bot`, `notify.groups`, `notify.groupChatIds`), and `NotifyCronResult` supports multi-group fanout. Scheduled-task card UI hides `lastError` while detail keeps it.

@@ -280,3 +280,9 @@
 - **Fast while keeping Gatekeeper protection**: Before launch only the active Hermes environment, required tools, and uv cache native modules are scanned; already-trusted files are persisted by path + size + mtime so unchanged files skip `codesign`/`xattr`; collection and signing run concurrently so first connect finishes in seconds and later connects faster, and progress advances to handshake normally.
 - **Cancellation/update safety**: Changed fingerprints (Hermes update/file changes) are re-trusted; cache writes use temp file + rename and missing directories do not block connect.
 
+
+## Scheduled-task message delivery (2026-12-31)
+
+- Feishu-enabled scheduled tasks can push results to the bot private notification (default checked; existing behavior with card + main journal notification) and optionally to multiple selected bot groups.
+- Group pushes send the same result card without writing the main-session notification journal; one failing group must not block bot push or other groups. When Feishu is not configured/enabled, no notification is sent.
+- Old jobs without notification config behave as bot-only; editing/saving preserves existing settings. UI shows the delivery section only while Feishu is configured, authorized, and enabled.

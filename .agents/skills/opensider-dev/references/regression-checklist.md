@@ -59,3 +59,9 @@ Detailed invariants and layer boundaries are in [state-mirror-safety.md](./state
 - Confirm the canonical skill references were updated: `opensider-requirements` and `opensider-tech-design` for behavior/design changes, and `opensider-development` for build/test/harness/release changes. Do not recreate the removed `docs/*.md` files.
 - Re-run `go test ./...`, TS tests, `npx tsc --noEmit` and `npm run build` after the final edit; compare failure names with baseline.
 - Commit in English with Conventional Commits, include the required trailer, and push immediately. Do not release unless explicitly requested and all release gates pass.
+
+## Added validation for 2026-12-31 permission selector and automation notification changes
+
+- Composer/Agent/permission changes: run `verify-agent-modes-ui.mjs`, `verify-agent-modes.mjs` (default and `FAKE_OPTIONS=opencode FAKE_MODES=config`), `verify-composer-opencode-options.mjs`, `verify-session-model.mjs`, `verify-first-connect.mjs`, `verify-agent-switch*.mjs`, `verify-composer-layout.mjs`, and browser `verify-tab-control.mjs`; confirm old four-level menu absent and ACP `permissions` option behavior in both repos.
+- Automation/notification changes: run Go `internal/automation` and `internal/connectors` tests, Host automation protocol tests, and browser `verify-ui-polish.mjs` with assertions for hidden card `lastError`, detail error, conditional Feishu delivery section, bot default, multi-group selection, saved `crons.json`; verify legacy jobs remain bot-only and Feishu-disabled sends nothing.
+- Keep both repos mirrored and re-run state mirror/cache/archive safety harnesses because panel persisted fields and wire protocol changed.

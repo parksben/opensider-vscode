@@ -297,3 +297,9 @@
   - `trustFilesParallel` runs `trustFile` with 6 workers; `trustFile` uses per-path mutexes (`trustFileMu sync.Map`) instead of a global lock, keeping background sweeps safe.
   - Added persistent fingerprint cache `runtime/addonenv-trusted.json` (path → size+mtime, atomic temp+rename, guarded by `persistentTrust`): cache hits skip `codesign`/`xattr`, fingerprint changes re-trust, and `trustHermesRuntime`/`sweep` flush when dirty.
   - Logs `addonenv hermes trust files=N took=...`; measured ~4.4s first run and ~3.4s cached (previously minutes), allowing connect progress to reach handshake.
+
+## Scheduled-task notification fanout (2026-12-31)
+
+- `CronJob.Notify *CronNotificationConfig` (`bot` default true, `groups`, `groupChatIds`); nil notify is legacy bot-only. Validate/normalize fills defaults and sanitizes/dedupes group IDs; SaveCron preserves existing notify when an update omits it.
+- `CronNotification` adds zero-value-compatible `DisableBot` and `GroupChatIDs`. `NotifyCronResult` returns silently when Feishu is disabled/unconfigured; when `!DisableBot` it sends the existing private card and appends the main journal event; for each selected group it calls `SendCard(profile, chatID, "", card, ...)`, logging/collecting failures without stopping other recipients and without writing the main journal.
+- `AutomationModal` shows Message delivery only when App passes `feishuEnabled` (from `connectorsData.feishu.enabled`) and uses `feishuGroups` from bindings for multi-select; hidden section still preserves job notify values on save.

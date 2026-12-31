@@ -90,3 +90,12 @@ Use a fixed persistence window reading the latest snapshot instead of cancelling
 `internal/host/worktree.go` provides `worktreePromptPreamble()` returning the `[OpenSider worktree]` block. `host.handlePrompt` prepends it after the skill prefix and automation preamble and before the window/current-file/permission blocks and user text, so every ACP turn receives the rule without writing user project files. `internal/host/worktree_test.go` locks the guidance text; the browser counterpart also writes the same section into workspace `AGENTS.md` / `CLAUDE.md`.
 
 
+
+## ACP permission options and policy retirement (2026-12-31)
+
+- Remove `ModeSelect`, `agentMode`/`onAgentMode` props, four-level i18n copy, `persist.ts` `agentMode` field and all panel `policy` payloads (`agent.connect`, `session.config`, `feishu.panelPrompt`, `feishu.mainPrompt`, `feishu.executionConfig`). Keep `agentModeByProvider`/`agentModeId`.
+- Add `PermissionOptionSelect`: takes the first `AgentOption` with `category === "permissions"`, renders only a select with >=2 values, uses Shield icon + Agent-provided names/values/description and existing `onAgentOption` callback. Missing category hides the control. No hardcoded policy labels.
+- Remove frontend policy auto-answer branches for `permission`, `cursor/ask_question`, and `cursor/create_plan`; panel interactions always render cards.
+- `acp.Client.policy` defaults empty; `applySessionModes` skips `modes.Plan` when empty (still applies pinned mode). `agentrun` calls `SetPolicy` only for non-empty `PermissionPolicy`; interactive empty policy uses the interaction hook.
+- Daemon panel-origin requests do not write or inherit policy (`submitPanelConversation`, main/group fallback); Feishu-origin tasks keep stored policy and `SessionConfigSkill`; panel-origin `SessionConfigSkill` omits `--permission`. Host `currentPolicy`/`providerState.policy` default empty and Host panel prompts/generic `SessionSkill` omit `--permission`; compatibility fields/CLI parsing remain.
+- Automated scheduled-task cards drop the `job.lastError` line. CronJob/Input/TS protocol gain `notify: { bot, groups, groupChatIds }` with legacy default bot=true; Host forwards it; runner fills `CronNotification{DisableBot, GroupChatIDs}`; `NotifyCronResult` keeps bot card + main journal and fans out result cards to selected groups without main journal, best effort per group.

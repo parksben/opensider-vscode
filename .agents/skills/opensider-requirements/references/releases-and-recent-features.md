@@ -188,3 +188,9 @@ Publish Agent-initiated switching for Agent, model, reasoning effort, engine mod
 ## Session state preservation and recovery (2026-12-31)
 
 - A partial webview cache or older window state must never delete Host-mirrored sessions. Host workspace saves union sessions by id with deletion tombstones; a local cache that is a strict subset of Host history yields to the richer Host mirror, and missing history-bearing sessions are merged without overwriting live local sessions or running turns. A stale replayed mirror must not reset panel UI state (drawer pin, active tab, draft) or unarchive ordinary archived sessions when the missing history is already represented locally; only metadata-only recovery placeholders are upgraded in place from host transcripts.
+
+## 2026-12-31：ACP permissions selector, scheduled-task delivery, and card cleanup
+
+- The composer removes OpenSider's custom four-level permission menu and instead renders ACP-advertised `category: "permissions"` select options alongside the Agent mode selector; absent permission options fall back to interactive permission cards. Panel-origin turns no longer use hidden permission policy; Feishu-origin/automation/utility/title policies are preserved.
+- Scheduled-task cards hide the duplicate run-error line under the status; the detail page remains the place to see the error.
+- Scheduled-task forms add a Feishu-only Message delivery section: Bot is checked by default, Group chats can be checked to select multiple bot-present groups for result-card fanout. Legacy jobs remain bot-only by default.
