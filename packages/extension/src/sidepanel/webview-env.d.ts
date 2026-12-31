@@ -64,6 +64,11 @@ declare module "*.svg?url" {
   export default url;
 }
 
+declare module "*.svg?raw" {
+  const svg: string;
+  export default svg;
+}
+
 declare module "*.png" {
   const url: string;
   export default url;

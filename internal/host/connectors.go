@@ -180,6 +180,9 @@ func (h *Host) consumeConnectorDaemonEvents(client *connectors.IPCClient) {
 					h.setConnectorDaemonStatus(status)
 				}
 			}
+			if event.Event == "agent.usage" {
+				h.sendAgents()
+			}
 			h.send(map[string]any{
 				"type":    "connectors.daemonEvent",
 				"event":   event.Event,

@@ -977,3 +977,17 @@ textarea,
   margin: 0 auto;
   font-family: inherit;
 }
+
+.cs-agent-official {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.cs-agent-official > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
