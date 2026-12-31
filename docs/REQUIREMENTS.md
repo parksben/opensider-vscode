@@ -518,3 +518,12 @@ Publish Agent-initiated switching for Agent, model, reasoning effort, engine mod
 ## Feishu group ordering
 
 - The Feishu group settings list sorts on load by each bound group's last completed conversation time (latest assistant reply; fallback to binding timestamps), newest first with a deterministic tie-break. After the page has loaded, incoming conversation or binding updates must not reorder existing cards; newly discovered groups append and removed groups disappear. Search filtering preserves the frozen order.
+
+## Connector delete popover and run-history splitter width
+
+- Deleting a custom connector uses the same adjacent confirmation popover as scheduled-task deletion, anchored to the delete button. The confirmation copy states the connector name and that its saved credentials, instructions and configuration are permanently removed and cannot be undone.
+- In the scheduled-task detail page, the draggable divider between the run-history list and the detail pane is 0.5px at rest and on hover; while dragging, the highlighted bar expands to 3px.
+
+## Non-clickable connector and quick-command cards
+
+- Connector and quick-command list cards are not clickable: clicking the card body no longer opens editing or detail views. Editing, configuration and other actions stay behind their explicit buttons (including the hover Edit action).
