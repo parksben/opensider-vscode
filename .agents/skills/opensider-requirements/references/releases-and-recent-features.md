@@ -199,3 +199,8 @@ Publish Agent-initiated switching for Agent, model, reasoning effort, engine mod
 
 - Daemon-synced permission, question and plan cards in the panel must disappear immediately after the user confirms them; resolved "selected" summary cards are no longer rendered.
 - At most one unresolved daemon interaction card is shown per local session; additional pending requests surface one by one after the current card settles. Resolved snapshots remain only for stale-replay de-duplication, not for display.
+
+## Live Agent model catalog refresh (2026-12-31)
+
+- After an Agent CLI's model configuration changes following connection, the model picker must show newly added, removed or updated models without reconnecting or restarting the Host: opening the model picker immediately refreshes the selected Agent's catalog, and returning focus to the panel forces a short-deduped refresh so newly configured models appear right away while the existing list stays visible.
+- Successful refreshes reconcile against the latest authoritative catalog (new models become selectable immediately, removed models disappear, surviving models keep their display names and current selection, falling back to a valid model when the current one is gone); failed or empty refreshes keep the existing list and never blank the picker. Refreshes coalesce per Agent, stale connection results are discarded, and the scheduled-task model picker also bypasses its long TTL cache when opened.
