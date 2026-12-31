@@ -2,6 +2,7 @@ package host
 
 import (
 	"strings"
+	"time"
 
 	"opensidervscode/internal/acp"
 	"opensidervscode/internal/detect"
@@ -34,6 +35,10 @@ type providerState struct {
 
 	optionsProbeActive bool
 	optionsProbeNext   string
+
+	modelsRefreshedAt   time.Time
+	modelsRefreshActive bool
+	modelsRefreshQueued bool
 
 	previousAgent    *detect.ResolvedAgent
 	connectingClient *acp.Client

@@ -554,6 +554,7 @@ func (h *Host) connectAgent(providerID string, policy protocol.AgentPolicy) erro
 		h.sendAgentModes()
 		h.sendAgentOptions()
 		h.setHostState("ready", "")
+		h.requestModelsRefresh(providerID, false)
 		return nil
 	}
 	h.mu.Unlock()
@@ -596,6 +597,9 @@ func (h *Host) connectAgent(providerID string, policy protocol.AgentPolicy) erro
 	p.modelOptions = map[string][]sessioncfg.Option{}
 	p.optionsProbeActive = false
 	p.optionsProbeNext = ""
+	p.modelsRefreshedAt = time.Time{}
+	p.modelsRefreshActive = false
+	p.modelsRefreshQueued = false
 	if h.activeProvider == providerID {
 		h.currentAgent = resolved
 		h.catalog = p.catalog
@@ -689,10 +693,14 @@ func (h *Host) refreshModelsFor(providerID string) {
 		return
 	}
 	catalog := models.ListCLIModels(agent.Command, agent.Profile.ListModels)
+	if len(catalog.Models) == 0 {
+		return
+	}
 	h.mu.Lock()
 	p = h.stateForLocked(providerID)
 	if p != nil {
-		p.catalog = models.MergeCatalog(p.catalog, catalog)
+		p.catalog = models.ReconcileCatalog(p.catalog, catalog)
+		p.modelsRefreshedAt = time.Now()
 		if h.activeProvider == providerID {
 			h.catalog = p.catalog
 		}
@@ -702,12 +710,16 @@ func (h *Host) refreshModelsFor(providerID string) {
 
 func (h *Host) absorbConfigUpdate(update map[string]any, runtime *acpRuntime) {
 	overlay := models.CatalogFromConfigOptions(sessioncfg.Parse(update["configOptions"]))
+	sessionModels := models.CatalogFromSessionModels(update["models"])
 	h.mu.Lock()
 	providerID := runtimeProviderID(runtime, h.activeProvider)
 	p := h.stateForLocked(providerID)
 	if p != nil {
 		p.catalog = models.MergeCatalog(p.catalog, overlay)
-		p.catalog = models.MergeCatalog(p.catalog, models.CatalogFromSessionModels(update["models"]))
+		p.catalog = models.MergeCatalog(p.catalog, sessionModels)
+		if len(overlay.Models) > 0 || len(sessionModels.Models) > 0 {
+			p.modelsRefreshedAt = time.Now()
+		}
 		if h.activeProvider == providerID {
 			h.catalog = p.catalog
 		}
@@ -718,12 +730,16 @@ func (h *Host) absorbConfigUpdate(update map[string]any, runtime *acpRuntime) {
 
 func (h *Host) absorbSessionOptions(opened acp.SessionOpen, runtime *acpRuntime) {
 	overlay := models.CatalogFromConfigOptions(sessioncfg.Parse(opened.ConfigOptions))
+	sessionModels := models.CatalogFromSessionModels(opened.Models)
 	providerID := runtimeProviderID(runtime, h.activeProvider)
 	h.mu.Lock()
 	p := h.stateForLocked(providerID)
 	if p != nil {
 		p.catalog = models.MergeCatalog(p.catalog, overlay)
-		p.catalog = models.MergeCatalog(p.catalog, models.CatalogFromSessionModels(opened.Models))
+		p.catalog = models.MergeCatalog(p.catalog, sessionModels)
+		if len(overlay.Models) > 0 || len(sessionModels.Models) > 0 {
+			p.modelsRefreshedAt = time.Now()
+		}
 		if h.activeProvider == providerID {
 			h.catalog = p.catalog
 		}
@@ -1503,6 +1519,9 @@ func (h *Host) dispatch(typ string, msg map[string]any) error {
 			}
 			return err
 		})
+	case "models.refresh":
+		h.handleModelsRefresh(msg)
+		return nil
 	case "model.set":
 		modelID := str(msg["modelId"])
 		sessionID := str(msg["sessionId"])
