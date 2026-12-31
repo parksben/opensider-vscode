@@ -54,6 +54,8 @@
 
 > 本扩展用于 VS Code。安装前请先在本机装好并登录一个 Agent CLI。
 
+使用 [Rovo CLI](https://community.atlassian.com/forums/discussion/3315222/introducing-rovo-cli-beta)（实验性支持）前，请确认 `rovo --help` 列出了 `acp` 子命令。在终端运行 `rovo`，按提示登录。然后在 OpenSider 中选择 **Rovo CLI**，即可启动 `rovo acp`。
+
 ### 1. 安装
 
 把下面这段提示词复制给你正在使用的本机 Agent。它会下载和本机匹配的 `.vsix`、安装扩展，并配好一个 Agent CLI。

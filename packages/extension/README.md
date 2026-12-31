@@ -54,6 +54,8 @@ Halfway through a task in VS Code, hit **Continue in browser** on a reply. OpenS
 
 > This extension is for VS Code. Before installing, make sure you have an agent CLI set up on this machine.
 
+For [Rovo CLI](https://community.atlassian.com/forums/discussion/3315222/introducing-rovo-cli-beta) (experimental), check that `rovo --help` lists `acp`. Run `rovo` in a terminal and sign in if prompted. Select **Rovo CLI** in OpenSider to start `rovo acp`.
+
 ### 1. Install
 
 Paste the prompt below into the local agent you already use. It downloads the `.vsix` for this machine, installs it, and sets up an agent CLI.
