@@ -6187,6 +6187,11 @@ export function App() {
             providerId: selectedProviderId,
             modelId: selectedModelId || (selectedProviderId ? selectedModelByProvider[selectedProviderId] || "" : ""),
           },
+          feishuEnabled: connectorsData?.feishu.enabled === true,
+          feishuGroups: (connectorsData?.feishu.bindings ?? []).map((binding) => ({
+            chatId: binding.chatId,
+            name: binding.name || binding.chatId,
+          })),
         }}
         dialog={automationDialog}
         onClose={() => setAutomationDialog(null)}
