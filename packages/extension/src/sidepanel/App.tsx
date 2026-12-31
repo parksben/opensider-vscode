@@ -134,6 +134,7 @@ import {
 import { isFeishuGroupWelcomeMessage } from "./feishu-welcome";
 import { detachFeishuBinding } from "./feishu-detach";
 import { mergeFeishuAssistantMessage, mergeFeishuJournalMessages, parseFeishuStreamEvent } from "./feishu-stream";
+import { mergeMissingHostSessions } from "./recovery-merge";
 import { applyTurnSnapshot } from "./turn-replay";
 import { pickSelectableSessionId } from "./session-selection";
 
@@ -2695,6 +2696,13 @@ export function App() {
       ) {
         applyLoaded(host);
         localCacheNeedsSeedRef.current = true;
+      } else if (host) {
+        const merged = mergeMissingHostSessions(sessionsRef.current, host.sessions);
+        if (merged !== sessionsRef.current) {
+          sessionsRef.current = merged;
+          setSessions(merged);
+          localCacheNeedsSeedRef.current = true;
+        }
       }
       seedMirrorBaselineFromLoaded(host ?? null);
       setHostMirrorReady(true);
@@ -3425,7 +3433,9 @@ export function App() {
         const host = pendingHostParsed;
         const chosen = host && preferHostState(state, host) ? host : state;
         if (host && chosen === host) localCacheNeedsSeedRef.current = true;
-        applyLoaded(chosen);
+        applyLoaded(
+          host ? { ...chosen, sessions: mergeMissingHostSessions(chosen.sessions, host.sessions) } : chosen,
+        );
       } else {
         applyLoaded(state);
       }
