@@ -142,12 +142,11 @@ type editorWindow struct {
 func Run() {
 	log.Log("opensider-vscode host starting")
 	h := &Host{
-		providers:     map[string]*providerState{},
-		rpcClients:    map[int]*acp.Client{},
-		currentPolicy: protocol.PolicyAsk,
-		hostState:     "starting",
-		catalog:       models.Catalog{ModelConfigID: "model"},
-		modelOptions:  map[string][]sessioncfg.Option{},
+		providers:    map[string]*providerState{},
+		rpcClients:   map[int]*acp.Client{},
+		hostState:    "starting",
+		catalog:      models.Catalog{ModelConfigID: "model"},
+		modelOptions: map[string][]sessioncfg.Option{},
 	}
 	h.io = native.New(func(msg map[string]any) {
 		go h.handleExt(msg)
@@ -535,10 +534,8 @@ func (h *Host) connectAgent(providerID string, policy protocol.AgentPolicy) erro
 	h.mu.Lock()
 	h.loadActiveLocked(providerID)
 	p := h.stateForLocked(providerID)
-	if policy != "" {
-		p.policy = policy
-		h.currentPolicy = policy
-	}
+	p.policy = policy
+	h.currentPolicy = policy
 	// Already initialized for this provider: reactivate it without disturbing other
 	// providers' runtimes (a running session on another Agent must never be killed).
 	existingRuntime := false
@@ -991,7 +988,9 @@ func (h *Host) attachClient(runtime *acpRuntime) error {
 			h.send(map[string]any{"type": "terminal", "id": id, "method": method, "params": params, "sessionId": sid})
 		},
 	})
-	client.SetPolicy(policy)
+	if policy != "" {
+		client.SetPolicy(policy)
+	}
 	client.SetPinnedMode(pinned)
 	client.SetPinnedOptionsByModel(pinnedOptions)
 	runtime.client = client

@@ -335,8 +335,6 @@ function ChatScene() {
             onAttachPaths={noopAsync}
             onPreviewImage={async () => ""}
             onModel={noop}
-            agentMode="ask"
-            onAgentMode={noop}
             agentModes={[
               { id: "agent", name: "Agent", kind: "agent" },
               { id: "plan", name: "Plan", kind: "plan" },
@@ -405,8 +403,6 @@ function ChatBody({
           onAttachPaths={noopAsync}
           onPreviewImage={async () => ""}
           onModel={noop}
-          agentMode="ask"
-          onAgentMode={noop}
           agentModes={[
             { id: "agent", name: "Agent", kind: "agent" },
             { id: "plan", name: "Plan", kind: "plan" },
