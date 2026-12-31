@@ -2723,7 +2723,7 @@ export function App() {
       // 处理器里必须先把新状态写进 ref：下面 tryBindCurrent 读的就是它，而渲染期的
       // `statusRef.current = status` 要等下一次渲染才生效。不写的话，这次「连接就绪」
       // 的会话绑定会被整条跳过——会话没建起来，依赖会话广告的 Agent 模式下拉就要等到
-      // 用户发第一条消息才出现（见 docs/TECH_DESIGN.md「同步与记忆」）。
+      // 用户发第一条消息才出现（见 opensider-tech-design skill「同步与记忆」）。
       statusRef.current = msg.state;
       setStatus(msg.state);
       setError(msg.error);
@@ -3470,7 +3470,7 @@ export function App() {
   // 两道闸：① 指纹先算、payload 后建（它会把全部消息和部件重建成新对象，只在真要写时做）；
   // ② 一轮进行中不写**正文**——节流治不了「整轮都在变」，合并窗口到点写出去的仍是那个
   // 会持续膨胀的 32MB 镜像（浏览器版实测每 1.5–10 秒推一次，把 Chrome 浏览器进程拖崩，
-  // 见 docs/TECH_DESIGN.md「性能」）。回合结束时 running 与 durationMs 一起变，这个 effect
+  // 见 opensider-tech-design skill「性能」）。回合结束时 running 与 durationMs 一起变，这个 effect
   // 会再跑一次并把最终内容写出去。
   //
   // 「不写正文」不等于什么都不写：权限档 / 模型 / 主题这类**设置**是别的消费面的死活线
