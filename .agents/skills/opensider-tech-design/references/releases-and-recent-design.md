@@ -211,3 +211,8 @@ Publish the Agent session-switching tools (mode/permission support end to end) a
 - Panel state drops the persisted `agentMode` policy field; legacy JSON is tolerated and ignored. `agentModeByProvider` remains the Agent-mode memory. Host/daemon policy defaults become empty for panel paths and explicit Feishu/automation/utility/title paths remain unchanged.
 - ACP `configOptions` category `permissions` options already forwarded by Host `pushableOptions` are now rendered by `PermissionOptionSelect` and applied through `agent.setOption`/daemon `OptionValues`.
 - Automation notification config is persisted per job (`notify.bot`, `notify.groups`, `notify.groupChatIds`), and `NotifyCronResult` supports multi-group fanout. Scheduled-task card UI hides `lastError` while detail keeps it.
+
+## Panel interaction card lifecycle (2026-12-31)
+
+- Keep resolved entries in `mergeInteractions` state and daemon snapshots for stale-pending protection, but render only the earliest unresolved interaction (`pendingInteractionForSession` ordered by `expiresAt`) for the selected local session. Confirmed cards disappear immediately and concurrent pending interactions queue one at a time.
+- Panel-origin turns no longer inherit legacy permission policy (`PermissionPolicy` is empty), so ACP permission requests now reach daemon interaction cards; previously resolved states were rendered permanently as summary cards and stacked across repeated confirmations.

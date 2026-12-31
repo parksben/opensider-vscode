@@ -194,3 +194,8 @@ Publish Agent-initiated switching for Agent, model, reasoning effort, engine mod
 - The composer removes OpenSider's custom four-level permission menu and instead renders ACP-advertised `category: "permissions"` select options alongside the Agent mode selector; absent permission options fall back to interactive permission cards. Panel-origin turns no longer use hidden permission policy; Feishu-origin/automation/utility/title policies are preserved.
 - Scheduled-task cards hide the duplicate run-error line under the status; the detail page remains the place to see the error.
 - Scheduled-task forms add a Feishu-only Message delivery section: Bot is checked by default, Group chats can be checked to select multiple bot-present groups for result-card fanout. Legacy jobs remain bot-only by default.
+
+## Panel interaction card lifecycle (2026-12-31)
+
+- Daemon-synced permission, question and plan cards in the panel must disappear immediately after the user confirms them; resolved "selected" summary cards are no longer rendered.
+- At most one unresolved daemon interaction card is shown per local session; additional pending requests surface one by one after the current card settles. Resolved snapshots remain only for stale-replay de-duplication, not for display.
