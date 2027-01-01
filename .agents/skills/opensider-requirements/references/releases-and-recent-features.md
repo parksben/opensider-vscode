@@ -204,3 +204,9 @@ Publish Agent-initiated switching for Agent, model, reasoning effort, engine mod
 
 - After an Agent CLI's model configuration changes following connection, the model picker must show newly added, removed or updated models without reconnecting or restarting the Host: opening the model picker immediately refreshes the selected Agent's catalog, and returning focus to the panel forces a short-deduped refresh so newly configured models appear right away while the existing list stays visible.
 - Successful refreshes reconcile against the latest authoritative catalog (new models become selectable immediately, removed models disappear, surviving models keep their display names and current selection, falling back to a valid model when the current one is gone); failed or empty refreshes keep the existing list and never blank the picker. Refreshes coalesce per Agent, stale connection results are discarded, and the scheduled-task model picker also bypasses its long TTL cache when opened.
+
+## Session deletion durability (2027-01-01)
+
+- Deleting a local session must stick across webview reload/reopen even when the Host mirror or cached snapshot still holds a pre-deletion copy. Deletions are persisted as `deletedSessions` tombstones (id → ISO deletion time, pruned after 30 days) and merged/filtered on both the panel and Host.
+- Host and panel hydration/merges must never resurrect a tombstoned session from a stale mirror or partial cache; sessions updated after their tombstone (explicitly recreated) survive. Tombstoned sessions are removed from the Host index and their body files are cleaned up by the normal orphan pass.
+- Mirror writes carrying a deletion must not wait for asynchronous cache writes: closing or refreshing right after deleting still delivers the deletion to the Host.

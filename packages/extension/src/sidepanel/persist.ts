@@ -11,6 +11,7 @@ import { normalizeOptionMemory, type AgentOptionMemory } from "./agent-option-me
 import { isPlaceholderTitle } from "./title";
 import { readStateCache, writeStateCachePatch } from "./state-cache";
 import { omitFeishuGroupWelcome } from "./feishu-welcome";
+import { filterBuriedSessions, pruneDeletedSessions } from "./session-tombstones";
 
 /** The pre-split cache key. Every window of the extension shared this one entry. */
 export const LEGACY_STATE_KEY = "opensider-vscode/state";
@@ -589,7 +590,9 @@ export function fromPersisted(data: PersistedState | undefined | null): LoadedSt
   if (!data || data.version !== 1 || !Array.isArray(data.sessions)) {
     return emptyLoaded(data?.savedAt);
   }
-  const hasHistory = hasSessionHistory(data.sessions);
+  const deletedSessions = pruneDeletedSessions(data.deletedSessions);
+  const persistedSessions = filterBuriedSessions(data.sessions, deletedSessions);
+  const hasHistory = hasSessionHistory(persistedSessions);
   const onboardingCompleted = data.onboardingCompleted === true || hasHistory;
   const selectedProviderId = data.selectedProviderId || (onboardingCompleted ? "cursor" : "");
   const selectedModelByProvider = data.selectedModelByProvider ?? {};
@@ -599,7 +602,7 @@ export function fromPersisted(data: PersistedState | undefined | null): LoadedSt
     legacyByProvider: data.agentOptionByProvider,
     selectedModelByProvider,
   });
-  const sessions = data.sessions
+  const sessions = persistedSessions
     .map(hydrateSession)
     .map((session) => (selectedProviderId ? migrateSessionBindings(session, selectedProviderId) : session))
     .map((session) => {
@@ -646,7 +649,7 @@ export function fromPersisted(data: PersistedState | undefined | null): LoadedSt
     drawerPinned: data.drawerPinned !== undefined ? data.drawerPinned === true : data.sessionsOpen === true,
     sessionDrawerWidth: clampSessionDrawerWidth(data.sessionDrawerWidth ?? SESSION_DRAWER_DEFAULT),
     sessions,
-    deletedSessions: data.deletedSessions ?? {},
+    deletedSessions,
     shareActiveFile: data.shareActiveFile === true,
     queues: hydrateQueues(data.queues, sessions),
     contextUsageBySession,
@@ -681,6 +684,7 @@ export function toPersistedState(state: {
   queues: Record<string, QueuedMessage[]>;
   contextUsageBySession?: Record<string, ContextUsage>;
 }): PersistedState {
+  const deletedSessions = pruneDeletedSessions(state.deletedSessions);
   return {
     version: 1,
     savedAt: new Date().toISOString(),
@@ -701,7 +705,7 @@ export function toPersistedState(state: {
       ? { contextUsageBySession: state.contextUsageBySession }
       : {}),
     sessions: state.sessions.map(serializeSession),
-    deletedSessions: Object.keys(state.deletedSessions).length ? state.deletedSessions : undefined,
+    deletedSessions: Object.keys(deletedSessions).length ? deletedSessions : undefined,
     shareActiveFile: state.shareActiveFile || undefined,
   };
 }
