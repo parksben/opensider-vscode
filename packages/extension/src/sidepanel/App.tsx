@@ -531,6 +531,15 @@ export function App() {
     sendRef.current({ type: "models.refresh", providerId, force: mode !== "auto" });
   }, []);
 
+  const agentsDetectAtRef = useRef(0);
+  const requestAgentsDetect = useCallback((force = false) => {
+    if (!hydratedRef.current) return;
+    const now = Date.now();
+    if (!force && now - agentsDetectAtRef.current < 2_000) return;
+    agentsDetectAtRef.current = now;
+    sendRef.current({ type: "agents.detect" });
+  }, []);
+
   const currentOptionModelId = () => {
     const session = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
     return (
@@ -3778,6 +3787,7 @@ export function App() {
     const refresh = () => {
       if (document.visibilityState === "hidden") return;
       requestModelsRefresh("focus");
+      if (activeTabRef.current === "agent") requestAgentsDetect();
     };
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
@@ -3785,7 +3795,12 @@ export function App() {
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [hydrated, requestModelsRefresh]);
+  }, [hydrated, requestModelsRefresh, requestAgentsDetect]);
+
+  useEffect(() => {
+    if (!hydrated || activeTab !== "agent") return;
+    requestAgentsDetect(true);
+  }, [activeTab, hydrated, requestAgentsDetect]);
 
   useEffect(
     () => () => {
@@ -6053,14 +6068,12 @@ export function App() {
               status={status}
               agents={agents}
               selectedId={selectedProviderId}
-              progress={progress}
               error={error}
               scanning={scanning}
               installingAgentId={agentInstall?.helperId ? agentInstall.targetId : undefined}
               onToggleAgent={toggleAgentEnabled}
               onInstallAgent={startAgentInstall}
               onOpenTutorial={openAgentTutorial}
-              onCancel={cancelConnect}
               onRetry={retryAgents}
             />
           ) : null}

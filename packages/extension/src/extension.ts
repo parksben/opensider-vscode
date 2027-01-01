@@ -515,6 +515,9 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
       Boolean(this.panel),
     );
     view.webview.onDidReceiveMessage((message: WebviewMessage) => this.onWebview(message, "view"));
+    view.onDidChangeVisibility(() => {
+      if (view.visible) this.refreshAgents();
+    });
     view.onDidDispose(() => {
       if (this.view === view) {
         this.view = undefined;
@@ -575,6 +578,9 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
       true,
     );
     panel.webview.onDidReceiveMessage((message: WebviewMessage) => this.onWebview(message, "panel"));
+    panel.onDidChangeViewState((event) => {
+      if (event.webviewPanel.visible) this.refreshAgents();
+    });
     panel.onDidDispose(() => this.onDetachedPanelDisposed(panel));
     this.postDetachState();
   }
@@ -589,6 +595,11 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
     this.panelReady = false;
     this.postDetachState();
     if (!this.disposing) this.focus();
+  }
+
+  private refreshAgents(): void {
+    if (!this.started) return;
+    this.host.send({ type: "agents.detect" });
   }
 
   private ensureHost(): void {
@@ -630,7 +641,10 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
         this.post({ type: "pin", attachment: this.pendingPin });
         this.pendingPin = undefined;
       }
-      if (!firstReady) this.host.send({ type: "hello" });
+      if (!firstReady) {
+        this.host.send({ type: "hello" });
+        this.refreshAgents();
+      }
       this.replayActive(source);
       return;
     }
