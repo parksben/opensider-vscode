@@ -203,6 +203,8 @@
 - **Session deletion unbinds without dissolving the Feishu group**: Deleting a session with a bound Feishu group must not call the dissolve API; the group and bot remain in Feishu.
 - **Convert the group to an external group and preserve response settings**: The binding is converted in place to an `external` binding (`sessionId = feishu-group-<chatId>`), preserving group metadata and the "Respond to @all" / "Respond to other users" settings. The group stays visible in Group chat settings, both settings remain editable, and later group messages follow the external-group session flow.
 - **Clear the deleted session journal to prevent reattachment**: Remove the deleted session's Feishu journal so group sync's repair logic cannot reattach the external binding to the deleted session or carry old session context into future group messages.
+- **Deleting an orphan group session also clears its journal**: Deleting a `feishu-group-<chatId>` session must clear its leftover journal even when the panel has no matching binding, and `feishu.unbind` without a binding must clear the supplied session journal.
+- **Journal-derived sessions must obey deletion tombstones**: After a session is deleted, `connectors.state`, `feishu.message`, and `connectors.feishuReplay` must not recreate or merge that session from journal events at or before the deletion time (`createdAt <= deletedAt`); only newer messages may create a fresh external-group session. Host must not broadcast unreferenced `feishu-group-*` journals as panel-only journals; active-binding journal recovery and the Feishu main session stay unchanged.
 
 ## Feishu main session is not renameable (2026-12-28 continued)
 

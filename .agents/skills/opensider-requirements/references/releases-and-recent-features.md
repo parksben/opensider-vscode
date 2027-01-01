@@ -210,6 +210,7 @@ Publish Agent-initiated switching for Agent, model, reasoning effort, engine mod
 - Deleting a local session must stick across webview reload/reopen even when the Host mirror or cached snapshot still holds a pre-deletion copy. Deletions are persisted as `deletedSessions` tombstones (id → ISO deletion time, pruned after 30 days) and merged/filtered on both the panel and Host.
 - Host and panel hydration/merges must never resurrect a tombstoned session from a stale mirror or partial cache; sessions updated after their tombstone (explicitly recreated) survive. Tombstoned sessions are removed from the Host index and their body files are cleaned up by the normal orphan pass.
 - Mirror writes carrying a deletion must not wait for asynchronous cache writes: closing or refreshing right after deleting still delivers the deletion to the Host.
+- Feishu journal-derived `feishu-group-*` sessions also obey deletion tombstones: journal events at or before the deletion time cannot recreate or merge back into the deleted session, and deleting a group session clears its journal even when no local binding remains. New journal messages after the deletion time may still create a fresh external-group session; active bindings and the Feishu main session keep their journal recovery behavior.
 
 ## Agent availability refresh and UI/form polish (2027-01-01)
 
