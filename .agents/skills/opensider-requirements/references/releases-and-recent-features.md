@@ -210,3 +210,11 @@ Publish Agent-initiated switching for Agent, model, reasoning effort, engine mod
 - Deleting a local session must stick across webview reload/reopen even when the Host mirror or cached snapshot still holds a pre-deletion copy. Deletions are persisted as `deletedSessions` tombstones (id → ISO deletion time, pruned after 30 days) and merged/filtered on both the panel and Host.
 - Host and panel hydration/merges must never resurrect a tombstoned session from a stale mirror or partial cache; sessions updated after their tombstone (explicitly recreated) survive. Tombstoned sessions are removed from the Host index and their body files are cleaned up by the normal orphan pass.
 - Mirror writes carrying a deletion must not wait for asynchronous cache writes: closing or refreshing right after deleting still delivers the deletion to the Host.
+
+## Agent availability refresh and UI/form polish (2027-01-01)
+
+- Agent availability in the Agents page tracks the machine in real time: uninstalling a CLI and re-entering or refocusing the Agents page triggers a fresh local scan (and stale resolved command caches are discarded), so the row falls back to the existing one-click install or install tutorial action instead of showing a working toggle. Reinstalling the CLI restores it without restarting the Host or clearing data manually.
+- Navigation puts Agents directly under Sessions, moves the group-chat settings entry just above Settings without a divider, replaces its Feishu logo with a message-bubble group-chat icon modeled on lucide `messages-square`, and redraws the connector icon as a two-tone unplug shaped after lucide `unplug`.
+- The Agents page no longer shows a connection progress card; connection progress stays only at the bottom of the chat composer.
+- Scheduled-task Cron descriptions now cover the complete accepted 5-field grammar (named months/weekdays, month filters, DOM/DOW OR semantics, lists/ranges/steps and multi-time schedules) while still falling back to the raw expression for expressions that cannot be described naturally.
+- Scheduled-task Message delivery is one multi-select dropdown combining the Bot and every group chat, with a check icon for selected rows instead of checkboxes; the persisted `notify` structure stays compatible with existing jobs.
