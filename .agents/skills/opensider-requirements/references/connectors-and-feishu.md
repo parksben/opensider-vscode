@@ -286,3 +286,9 @@
 - Feishu-enabled scheduled tasks can push results to the bot private notification (default checked; existing behavior with card + main journal notification) and optionally to multiple selected bot groups.
 - Group pushes send the same result card without writing the main-session notification journal; one failing group must not block bot push or other groups. When Feishu is not configured/enabled, no notification is sent.
 - Old jobs without notification config behave as bot-only; editing/saving preserves existing settings. UI shows the delivery section only while Feishu is configured, authorized, and enabled.
+
+## Stale daemon auto-replacement and restore-checkpoint/regenerate fixes (2027-01-01)
+
+- **Stale daemon auto-replacement**: After a Host update or restart, if the running connector daemon's version/binary differs from the current Host, the Host must terminate and replace it with the new daemon instead of reusing any process that answers IPC. Older daemons lacking new requests (such as `feishu.panelPrompt` and `feishu.sessionConfig`) silently break panel sends, restore checkpoint and regenerate after upgrades.
+- **Restore checkpoint and regenerate must take effect**: Confirming restore checkpoint / regenerate must reset the conversation branch through the daemon and actually invoke the Agent; on failure the optimistic update is reverted and the error is surfaced. The panel's `historyRevision` must stay in sync with the daemon's authoritative revision so resets and sends still work across multiple panels or recovered daemon state.
+- **Existing users are covered automatically**: Upgrading users must not have to manually kill stale processes; the new Host validates and replaces stale daemons on startup/connection.

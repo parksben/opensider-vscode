@@ -20,6 +20,7 @@ This skill replaces the former `docs/TECH_DESIGN.md` and is the canonical source
 - [core-and-runtime.md](./references/core-and-runtime.md) — running-turn messaging, workspace cache performance, streaming performance, session take-over, native permissions helper, scheduled tasks/quick commands, navigation, composer options, titles, restore checkpoints, worktree guidance.
 - [connectors-and-feishu.md](./references/connectors-and-feishu.md) — connectors/Feishu bridge, Agent connector setup, Feishu parity and fixes, OpenCode/Gatekeeper fixes, recent UX design through Hermes fix and releases 0.6.2–0.6.6.
 - [releases-and-recent-design.md](./references/releases-and-recent-design.md) — 0.6.7 and recent 2026-12-30/31 design notes: UI polish, context ring, idle timeout, queue/interrupt, Agent catalog/onboarding, state preservation.
+- [recent-design-2027-01-01.md](./references/recent-design-2027-01-01.md) — stale connector daemon handshake/auto-replacement, restore-checkpoint/regenerate revision sync, session deletion tombstones.
 
 ## Rules
 
