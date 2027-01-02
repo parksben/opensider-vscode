@@ -464,6 +464,15 @@ func boolPtrFromAny(raw any) *bool {
 	return nil
 }
 
+func (h *Host) fillConnectorWorkspaceCwd(payload map[string]any) {
+	if payload == nil || strings.TrimSpace(str(payload["cwd"])) != "" {
+		return
+	}
+	if cwd := strings.TrimSpace(paths.WorkspaceDir()); cwd != "" {
+		payload["cwd"] = cwd
+	}
+}
+
 func (h *Host) handleConnectorCommand(msg map[string]any) error {
 	requestID := str(msg["requestId"])
 	command := str(msg["command"])
@@ -478,6 +487,7 @@ func (h *Host) handleConnectorCommand(msg map[string]any) error {
 		h.sendConnectorResult(requestID, command, data, err)
 		return nil
 	case "feishu.panelPrompt":
+		h.fillConnectorWorkspaceCwd(payload)
 		// Interrupting a running Feishu turn waits for it to wind down before queueing.
 		data, err := h.connectorDaemonCall(command, payload, 25*time.Second)
 		h.sendConnectorResult(requestID, command, data, err)
@@ -642,6 +652,7 @@ func (h *Host) handleConnectorCommand(msg map[string]any) error {
 		h.sendConnectorResult(requestID, command, nil, nil)
 		return nil
 	case "feishu.createGroup":
+		h.fillConnectorWorkspaceCwd(payload)
 		data, err := h.connectorDaemonCall("feishu.createGroup", payload, 60*time.Second)
 		if err == nil {
 			h.sendConnectorsState()
@@ -715,6 +726,7 @@ func (h *Host) handleConnectorCommand(msg map[string]any) error {
 		h.sendConnectorResult(requestID, command, data, err)
 		return nil
 	case "feishu.mainPrompt":
+		h.fillConnectorWorkspaceCwd(payload)
 		data, err := h.connectorDaemonCall("feishu.mainPrompt", payload, 20*time.Second)
 		h.sendConnectorResult(requestID, command, data, err)
 		return nil

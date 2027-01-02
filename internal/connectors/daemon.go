@@ -738,11 +738,12 @@ func (d *Daemon) handleIPC(req IPCMessage) IPCMessage {
 			SessionID   string `json:"sessionId"`
 			UserMessage string `json:"userMessage"`
 			Markdown    string `json:"markdown"`
+			Workspace   string `json:"workspace"`
 		}
 		if err := decodeData(req.Payload, &payload); err != nil {
 			return IPCMessage{Error: err.Error()}
 		}
-		result, err := d.pushPanelReply(payload.SessionID, payload.UserMessage, payload.Markdown)
+		result, err := d.pushPanelReplyWithWorkspace(payload.SessionID, payload.UserMessage, payload.Markdown, payload.Workspace)
 		if err != nil {
 			return IPCMessage{Error: err.Error()}
 		}

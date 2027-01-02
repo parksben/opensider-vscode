@@ -21,6 +21,7 @@ type PanelConversationRequest struct {
 	Text       string `json:"text"`
 	ProviderID string `json:"providerId"`
 	ModelID    string `json:"modelId"`
+	Cwd        string `json:"cwd,omitempty"`
 	Policy     string `json:"policy"`
 	// AutoApprovePermissions is the explicit panel fallback preference (OpenCode only);
 	// it is not derived from Policy or any persisted legacy policy field.
@@ -308,7 +309,7 @@ func (d *Daemon) submitPanelConversation(req PanelConversationRequest) (map[stri
 	if state.OwnerOpenID != "" {
 		allowed = map[string]bool{state.OwnerOpenID: true}
 	}
-	task := &chatTask{Kind: kind, ChatID: key, ReplyChatID: chatID, SessionID: req.SessionID, MessageID: req.MessageID, UserID: state.OwnerOpenID, UserText: req.Text, PromptText: req.Text, PanelOrigin: true, Channel: req.Channel, Profile: profile, ProviderID: req.ProviderID, ModelID: req.ModelID, ModeID: req.ModeID, AvailableModes: cloneStringSlice(req.AvailableModes), Attachments: req.Attachments, HistoryRevision: revision, OptionValues: req.OptionValues, Allowed: allowed, AutoApprovePermissions: req.AutoApprovePermissions}
+	task := &chatTask{Kind: kind, ChatID: key, ReplyChatID: chatID, SessionID: req.SessionID, MessageID: req.MessageID, UserID: state.OwnerOpenID, UserText: req.Text, PromptText: req.Text, PanelOrigin: true, Channel: req.Channel, Profile: profile, ProviderID: req.ProviderID, ModelID: req.ModelID, Cwd: strings.TrimSpace(req.Cwd), ModeID: req.ModeID, AvailableModes: cloneStringSlice(req.AvailableModes), Attachments: req.Attachments, HistoryRevision: revision, OptionValues: req.OptionValues, Allowed: allowed, AutoApprovePermissions: req.AutoApprovePermissions}
 	queued := q.running
 	if req.Interrupt && !req.Reset {
 		q.items = append([]*chatTask{task}, q.items...)

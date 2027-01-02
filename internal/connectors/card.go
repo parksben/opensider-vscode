@@ -122,10 +122,14 @@ func panelUserMessageText(raw string) string {
 // the user message uses a lightweight quote-style left rule and colored prefix
 // above the agent conclusion, instead of Feishu's native reply/reference styling.
 func BuildPanelReplyCard(userMessage, markdown string) map[string]any {
+	reply := truncateCardRunes(strings.TrimSpace(markdown), panelReplyMaxRunes)
+	return panelReplyCardWithReply(userMessage, reply)
+}
+
+func panelReplyCardWithReply(userMessage, reply string) map[string]any {
 	quote := "> <font color='blue'>**用户消息：**</font> " +
 		strings.ReplaceAll(panelUserMessageText(userMessage), "\n", "\n> ")
 	userBlock := markdownBlock(quote)
-	reply := truncateCardRunes(strings.TrimSpace(markdown), panelReplyMaxRunes)
 	return cardWith("", "blue", []any{userBlock, markdownBlock(reply)})
 }
 

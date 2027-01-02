@@ -19,6 +19,9 @@ func installStubLarkCLI(t *testing.T) (logPath string, binDir string) {
 	logPath = filepath.Join(binDir, "lark-cli.log")
 	script := `#!/bin/sh
 printf '%s\n' "$*" >> "$STUB_LARK_LOG"
+if [ -n "$STUB_LARK_LOG_CWD" ]; then
+  printf 'cwd=%s\n' "$PWD" >> "$STUB_LARK_LOG"
+fi
 case "$*" in
   *"+chat-create"*)
     printf '%s\n' '{"code":0,"data":{"chat_id":"oc_123"}}'
@@ -53,6 +56,13 @@ case "$*" in
       exit 1
     fi
     printf '%s\n' '{"code":0,"msg":"success"}'
+    ;;
+  *"im images create"*)
+    if [ -n "$STUB_LARK_FAIL_IMAGE" ]; then
+      printf '%s\n' '{"code":1,"msg":"image upload failed"}'
+      exit 1
+    fi
+    printf '%s\n' '{"code":0,"data":{"image_key":"img_test_1"}}'
     ;;
   *"+messages-reply"*)
     if [ -n "$STUB_LARK_FAIL_REPLY" ]; then

@@ -2354,6 +2354,7 @@ func (h *Host) queuePanelReply(localSessionID, userText, reply string) {
 		"sessionId":   localSessionID,
 		"userMessage": strings.TrimSpace(userText),
 		"markdown":    strings.TrimSpace(reply),
+		"workspace":   paths.WorkspaceDir(),
 	}
 	go func() {
 		if _, err := h.connectorDaemonCall("feishu.pushPanelReply", payload, 30*time.Second); err != nil {

@@ -995,6 +995,10 @@ func (d *Daemon) syncGroups(ctx context.Context, profile string, forceMembers bo
 // pushPanelReply sends the conclusion of a UI-originated turn to an OpenSider-created
 // or bridge-bound Feishu group. External groups are intentionally skipped.
 func (d *Daemon) pushPanelReply(sessionID, userMessage, markdown string) (map[string]any, error) {
+	return d.pushPanelReplyWithWorkspace(sessionID, userMessage, markdown, "")
+}
+
+func (d *Daemon) pushPanelReplyWithWorkspace(sessionID, userMessage, markdown, workspace string) (map[string]any, error) {
 	_, profile, err := d.feishuConnector()
 	if err != nil {
 		return nil, err
@@ -1022,7 +1026,16 @@ func (d *Daemon) pushPanelReply(sessionID, userMessage, markdown string) (map[st
 	if origin != "session" && origin != "bridge" {
 		return map[string]any{"skipped": true}, nil
 	}
-	card := BuildPanelReplyCard(userMessage, text)
+	root := strings.TrimSpace(workspace)
+	if root == "" {
+		root = strings.TrimSpace(binding.Cwd)
+	}
+	if root == "" {
+		root = strings.TrimSpace(paths.WorkspaceDir())
+	}
+	reply := truncateCardRunes(strings.TrimSpace(text), panelReplyMaxRunes)
+	reply = prepareFeishuMarkdown(profile, root, reply)
+	card := panelReplyCardWithReply(userMessage, reply)
 	messageID, err := SendCard(profile, binding.ChatID, "", card, "")
 	if err != nil {
 		return nil, err
@@ -1494,6 +1507,7 @@ func (d *Daemon) processTask(task *chatTask) {
 	if cwd == "" {
 		cwd = "."
 	}
+	task.Cwd = cwd
 	_ = os.MkdirAll(cwd, 0o755)
 	acpSessionID := ""
 	if task.Kind == "group" && bindingSnapshot != nil {
@@ -1710,9 +1724,16 @@ func (d *Daemon) finishTask(task *chatTask, profile, forcedText string, result a
 	}
 	d.appendJournalMessage(task.SessionID, assistant)
 	d.markBindingCompleted(task.SessionID, completedAt.UnixMilli())
-	card := BuildReplyCard(display)
+	cardMarkdown := display
 	if task.PanelOrigin {
-		card = BuildPanelReplyCard(task.UserText, display)
+		cardMarkdown = truncateCardRunes(strings.TrimSpace(display), panelReplyMaxRunes)
+	}
+	if feishuCardMayDeliver(task, profile) {
+		cardMarkdown = prepareFeishuMarkdown(profile, feishuWorkspaceRoot(task), cardMarkdown)
+	}
+	card := BuildReplyCard(cardMarkdown)
+	if task.PanelOrigin {
+		card = panelReplyCardWithReply(task.UserText, cardMarkdown)
 	}
 	// Panel-only conversations have no Feishu target; the answer lives in the journal and is
 	// delivered to the panel through the journal message event.
@@ -1740,6 +1761,36 @@ func (d *Daemon) finishTask(task *chatTask, profile, forcedText string, result a
 	if sendErr != nil {
 		log.Log("connectors: send result failed: " + sendErr.Error())
 	}
+}
+
+func feishuCardMayDeliver(task *chatTask, profile string) bool {
+	if task == nil {
+		return false
+	}
+	if strings.TrimSpace(task.ReplyChatID) != "" {
+		return true
+	}
+	if task.ReplyToMessage && strings.TrimSpace(task.MessageID) != "" {
+		return true
+	}
+	return task.Kind == "main" && strings.TrimSpace(profile) != "" && strings.TrimSpace(task.UserID) != ""
+}
+
+func feishuWorkspaceRoot(task *chatTask) string {
+	if task != nil {
+		if cwd := strings.TrimSpace(task.Cwd); cwd != "" {
+			return cwd
+		}
+		if state, err := LoadFeishuState(); err == nil && state != nil {
+			if task.Kind == "main" && strings.TrimSpace(state.MainCwd) != "" {
+				return strings.TrimSpace(state.MainCwd)
+			}
+			if binding := BindingBySession(state, task.SessionID); binding != nil && strings.TrimSpace(binding.Cwd) != "" {
+				return strings.TrimSpace(binding.Cwd)
+			}
+		}
+	}
+	return strings.TrimSpace(paths.WorkspaceDir())
 }
 
 func (d *Daemon) markBindingCompleted(sessionID string, completedAt int64) {

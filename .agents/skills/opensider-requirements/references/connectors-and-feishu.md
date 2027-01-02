@@ -294,3 +294,12 @@
 - **Stale daemon auto-replacement**: After a Host update or restart, if the running connector daemon's version/binary differs from the current Host, the Host must terminate and replace it with the new daemon instead of reusing any process that answers IPC. Older daemons lacking new requests (such as `feishu.panelPrompt` and `feishu.sessionConfig`) silently break panel sends, restore checkpoint and regenerate after upgrades.
 - **Restore checkpoint and regenerate must take effect**: Confirming restore checkpoint / regenerate must reset the conversation branch through the daemon and actually invoke the Agent; on failure the optimistic update is reverted and the error is surfaced. The panel's `historyRevision` must stay in sync with the daemon's authoritative revision so resets and sends still work across multiple panels or recovered daemon state.
 - **Existing users are covered automatically**: Upgrading users must not have to manually kill stale processes; the new Host validates and replaces stale daemons on startup/connection.
+
+## 飞书消息正文内嵌工作区图片（2027-01-03）
+
+- **图文混合展示**：Agent 回复中符合 OpenSider 工作区图片识别规则的本地 Markdown 图片（`outputs/...`、`browser/screenshots/...`，含嵌套目录），在发送到飞书的会话结果卡片和面板回推卡片中，应上传到飞书并以 `![alt](img_key)` 在原文位置内嵌展示，保持文字与图片顺序，而不是留下飞书无法访问的本地路径。
+- **识别规则与 UI 一致**：只识别 `artifact-link` 同样接受的工作区相对图片路径；支持 `./`、URL 编码、中文/空格、反斜杠归一化、query/fragment 去除和大小写不敏感前缀；拒绝 `..`、绝对路径、Windows 盘符、外链/协议链接、其他目录、非图片文件、缺失文件和符号链接逃逸；Markdown 代码块/行内代码中的图片语法不处理。
+- **降级不阻塞消息**：图片不存在、非法、超过 10 MB、数量超过单条消息上限、上传失败或格式不受支持时，降级为 alt 文本（alt 为空则移除该图片语法），文字消息仍正常发送；不丢文本、不重复发送、不改变现有引用回复与 fallback 行为。
+- **覆盖范围**：覆盖 `finishTask` 的飞书会话/群聊/面板回合结果和 `pushPanelReply` 的 UI 回推结论；覆盖浏览器插件与 VS Code 插件。交互卡片、欢迎/设置卡片、定时任务通知卡、纯文本消息和非图片工作区链接保持现状；外链图片不下载不上传。
+- **工作区兼容**：浏览器与 VS Code 插件都使用当前会话真实 workspace root 解析图片；Host/daemon 增量传递 cwd/workspace，缺失时按现有任务/绑定/工作区回退，不改状态 schema、不触碰用户已有会话数据。
+- **权限与文案**：使用现有飞书 `im:resource` scope 与 bot 身份上传，不新增授权流程；Agent prompt/skill 已规定正确的 workspace-relative 图片格式，本期不改 Agent 可见文案，也不新增用户可见提示文案。
