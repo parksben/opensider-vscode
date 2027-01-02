@@ -71,8 +71,22 @@ func ExecutionGuidance() string {
 		"blocking wait. Prefer commands and scripts that emit incremental output."
 }
 
+func TaskExecutionGuidance() string {
+	return "## Careful task execution and browser resources\n" +
+		"- For large, genuinely decomposable tasks with independent workstreams, consider using several subagents in parallel to improve throughput. Do not spawn subagents for simple, small, or tightly coupled work or for steps that depend on each other; keep the parallelism bounded and avoid making simple tasks slower.\n" +
+		"- Give every subagent a clear bounded goal, the exact inputs and paths it needs, the expected output, and non-overlapping ownership. Subagents must not edit the same files or shared state; keep browser automation in the main agent (subagents cannot drive the user's browser tabs), and review and integrate their results before reporting.\n" +
+		"- When using browser page tools, keep the number of open or loading pages small and match concurrency to page weight. Reuse your working tab for sequential work instead of opening a new tab for every page. Avoid keeping multiple resource-heavy pages (for example Web IDE pages, Figma/editor pages, video, or large app dashboards) open or loading at the same time; work through them one at a time when possible so the local system stays responsive."
+}
+
+func ArtifactOutputGuidance() string {
+	return "## Workspace deliverables and inline images\n" +
+		"- Put user-facing deliverable files under `outputs/`. In your reply, link them with workspace-relative Markdown links such as `[Report](outputs/report.md)` and workspace-relative Markdown images such as `![Preview](outputs/chart.png)`.\n" +
+		"- Browser screenshots returned by page tools live under `browser/screenshots/`. To show one in your reply, use a workspace-relative Markdown image such as `![Screenshot](browser/screenshots/shot_01.jpg)`; do not emit only a plain-text absolute path or a `file://` URL.\n" +
+		"- Every link or image path must point to a file that actually exists (including nested paths under `outputs/`). Do not use absolute paths, `file://` URLs, or external URLs in place of workspace artifacts."
+}
+
 func PromptPreamble(binaryPath, driverName, modelName string) string {
-	parts := []string{IdentityPrompt(driverName, modelName), ExecutionGuidance()}
+	parts := []string{IdentityPrompt(driverName, modelName), ExecutionGuidance(), TaskExecutionGuidance(), ArtifactOutputGuidance()}
 	if skill := SessionSkill(binaryPath); skill != "" {
 		parts = append(parts, skill)
 	}
@@ -255,7 +269,7 @@ func ProfileJSON(c Connector) string {
 
 // WorkspaceAppendix is appended to workspace AGENTS.md / CLAUDE.md without any credentials.
 func WorkspaceAppendix() string {
-	parts := []string{ExecutionGuidance()}
+	parts := []string{ExecutionGuidance(), TaskExecutionGuidance(), ArtifactOutputGuidance()}
 	if skill := ConnectorSkill(paths.RuntimeBinaryPath()); strings.TrimSpace(skill) != "" {
 		parts = append(parts, skill)
 	}

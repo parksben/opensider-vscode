@@ -1210,3 +1210,43 @@ func TestExecutionGuidanceInjectedIntoPromptAndWorkspaceAppendix(t *testing.T) {
 		t.Fatalf("WorkspaceAppendix missing execution guidance:\n%s", appendix)
 	}
 }
+
+func TestTaskExecutionAndArtifactGuidanceInjected(t *testing.T) {
+	setupTestHome(t)
+	task := TaskExecutionGuidance()
+	for _, want := range []string{
+		"## Careful task execution and browser resources",
+		"large, genuinely decomposable tasks with independent workstreams",
+		"Do not spawn subagents for simple, small, or tightly coupled work",
+		"non-overlapping ownership",
+		"keep browser automation in the main agent",
+		"Web IDE pages, Figma/editor pages, video, or large app dashboards",
+	} {
+		if !strings.Contains(task, want) {
+			t.Fatalf("TaskExecutionGuidance missing %q:\n%s", want, task)
+		}
+	}
+	artifact := ArtifactOutputGuidance()
+	for _, want := range []string{
+		"## Workspace deliverables and inline images",
+		"[Report](outputs/report.md)",
+		"![Preview](outputs/chart.png)",
+		"![Screenshot](browser/screenshots/shot_01.jpg)",
+		"do not emit only a plain-text absolute path or a `file://` URL",
+	} {
+		if !strings.Contains(artifact, want) {
+			t.Fatalf("ArtifactOutputGuidance missing %q:\n%s", want, artifact)
+		}
+	}
+	preamble := PromptPreamble("/tmp/opensider", "Copilot", "auto")
+	if !strings.Contains(preamble, IdentityPrompt("Copilot", "auto")+"\n\n"+ExecutionGuidance()) {
+		t.Fatalf("PromptPreamble should keep execution guidance after identity:\n%s", preamble)
+	}
+	if !strings.Contains(preamble, task) || !strings.Contains(preamble, artifact) {
+		t.Fatalf("PromptPreamble missing task or artifact guidance:\n%s", preamble)
+	}
+	appendix := WorkspaceAppendix()
+	if !strings.Contains(appendix, task) || !strings.Contains(appendix, artifact) {
+		t.Fatalf("WorkspaceAppendix missing task or artifact guidance:\n%s", appendix)
+	}
+}
