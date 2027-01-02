@@ -219,3 +219,8 @@ Publish Agent-initiated switching for Agent, model, reasoning effort, engine mod
 - The Agents page no longer shows a connection progress card; connection progress stays only at the bottom of the chat composer.
 - Scheduled-task Cron descriptions now cover the complete accepted 5-field grammar (named months/weekdays, month filters, DOM/DOW OR semantics, lists/ranges/steps and multi-time schedules) while still falling back to the raw expression for expressions that cannot be described naturally.
 - Scheduled-task Message delivery is one multi-select dropdown combining the Bot and every group chat, with a check icon for selected rows instead of checkboxes; the persisted `notify` structure stays compatible with existing jobs.
+
+## Long-running work keep-alive guidance (2027-01-02)
+
+- OpenSider's built-in Agent prompt/skill must guide the Agent to keep long-running commands, scripts, builds, downloads and waits active so a turn is not cancelled by the 5-minute idle timeout: avoid 5 minutes of silence in a single step, print or stream periodic progress (for example at least once every 2–3 minutes), split work into shorter stages with progress reports, poll in short intervals instead of one long blocking wait, and prefer commands/scripts with incremental output.
+- The guidance is injected on every runtime turn (panel, Feishu, scheduled tasks and legacy Host prompts) and included in the built-in workspace `AGENTS.md` / `CLAUDE.md` skill content; it does not change timeout thresholds or timeout behavior.

@@ -21,6 +21,7 @@ This skill replaces the former `docs/TECH_DESIGN.md` and is the canonical source
 - [connectors-and-feishu.md](./references/connectors-and-feishu.md) — connectors/Feishu bridge, Agent connector setup, Feishu parity and fixes, OpenCode/Gatekeeper fixes, recent UX design through Hermes fix and releases 0.6.2–0.6.6.
 - [releases-and-recent-design.md](./references/releases-and-recent-design.md) — 0.6.7 and recent 2026-12-30/31 design notes: UI polish, context ring, idle timeout, queue/interrupt, Agent catalog/onboarding, state preservation.
 - [recent-design-2027-01-01.md](./references/recent-design-2027-01-01.md) — stale connector daemon handshake/auto-replacement, restore-checkpoint/regenerate revision sync, session deletion tombstones.
+- [recent-design-2027-01-02.md](./references/recent-design-2027-01-02.md) — long-running work keep-alive guidance in built-in Agent prompt and workspace skill content.
 
 ## Rules
 
