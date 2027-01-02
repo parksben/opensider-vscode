@@ -1,10 +1,27 @@
 package connectors
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func writeRawFeishuState(t *testing.T, state *FeishuState) {
+	t.Helper()
+	raw, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(feishuStatePath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(feishuStatePath(), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func waitJournal(t *testing.T, sessionID string, count int) []JournalEvent {
 	t.Helper()
@@ -177,5 +194,158 @@ func TestPanelChannelPromptDoesNotJournalUserMessage(t *testing.T) {
 	}
 	if events[len(events)-1].ID != "nudge-1-assistant" {
 		t.Fatalf("channel turn did not journal its reply: %#v", events)
+	}
+}
+
+func TestEffectiveConversationRevisionNormalizesLegacyBinding(t *testing.T) {
+	setupTestHome(t)
+	writeRawFeishuState(t, &FeishuState{
+		MainHistoryRevision: 2,
+		PanelRevisions:      map[string]int64{"bound": 5, "panel": 3, "external-session": 4, "newer": 2},
+		Bindings: map[string]*FeishuBinding{
+			"chat-bound":    {ChatID: "chat-bound", SessionID: "bound", Origin: "session"},
+			"chat-external": {ChatID: "chat-external", SessionID: "external-session", Origin: "external"},
+			"chat-newer":    {ChatID: "chat-newer", SessionID: "newer", Origin: "bridge", HistoryRevision: 7},
+		},
+	})
+	state, err := LoadFeishuState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := BindingByChat(state, "chat-bound").HistoryRevision; got != 5 {
+		t.Fatalf("legacy binding revision = %d, want 5", got)
+	}
+	if got := BindingByChat(state, "chat-external").HistoryRevision; got != 0 {
+		t.Fatalf("external binding revision = %d, want untouched 0", got)
+	}
+	if got := BindingByChat(state, "chat-newer").HistoryRevision; got != 7 {
+		t.Fatalf("newer binding revision = %d, want 7", got)
+	}
+	if state.PanelRevisions["bound"] != 5 || state.MainHistoryRevision != 2 {
+		t.Fatalf("normalization dropped existing revisions: %#v", state)
+	}
+	want := map[string]int64{
+		FeishuMainSessionID: 2,
+		"bound":             5,
+		"panel":             3,
+		"external-session":  0,
+		"newer":             7,
+	}
+	for sessionID, expected := range want {
+		if got := EffectiveConversationRevision(state, sessionID); got != expected {
+			t.Fatalf("effective revision for %s = %d, want %d", sessionID, got, expected)
+		}
+	}
+	if err := SaveFeishuState(state); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(feishuStatePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved FeishuState
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Bindings["chat-bound"].HistoryRevision != 5 || saved.PanelRevisions["bound"] != 5 {
+		t.Fatalf("normalized revision was not persisted: %#v", saved)
+	}
+	reloaded, err := LoadFeishuState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveFeishuState(reloaded); err != nil {
+		t.Fatal(err)
+	}
+	rawAgain, err := os.ReadFile(feishuStatePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(rawAgain) != string(raw) {
+		t.Fatalf("normalization is not idempotent:\nfirst=%s\nsecond=%s", raw, rawAgain)
+	}
+}
+
+func TestPanelConversationSendAfterLegacyBindingRevisionMismatch(t *testing.T) {
+	setupTestHome(t)
+	disableAllAgentsForTest(t)
+	d := NewDaemon()
+	for i := int64(0); i < 5; i++ {
+		result, err := d.submitPanelConversation(PanelConversationRequest{
+			SessionID: "legacy-rev",
+			Reset:     true,
+			Revision:  i,
+			History:   []JournalEvent{{Type: "message", ID: "seed", Role: "user", Text: "kept"}},
+		})
+		if err != nil {
+			t.Fatalf("reset %d: %v", i, err)
+		}
+		if result["revision"] != i+1 {
+			t.Fatalf("reset %d revision = %v", i, result["revision"])
+		}
+	}
+	state, err := LoadFeishuState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.PanelRevisions["legacy-rev"] != 5 {
+		t.Fatalf("panel revision = %d, want 5", state.PanelRevisions["legacy-rev"])
+	}
+	// Simulate a binding created by an older build after the panel branch had reset to 5.
+	state.Bindings["chat-legacy"] = &FeishuBinding{ChatID: "chat-legacy", SessionID: "legacy-rev", Origin: "session", Name: "Legacy", MemberCount: 1}
+	writeRawFeishuState(t, state)
+
+	if _, err := d.submitPanelConversation(PanelConversationRequest{SessionID: "legacy-rev", MessageID: "u-wrong", Text: "wrong", Revision: 4}); err == nil || !strings.Contains(err.Error(), "history changed") {
+		t.Fatalf("wrong revision accepted: %v", err)
+	}
+	q := d.queueFor("chat-legacy")
+	q.mu.Lock()
+	q.running = true
+	q.mu.Unlock()
+	result, err := d.submitPanelConversation(PanelConversationRequest{SessionID: "legacy-rev", MessageID: "u-send", Text: "after binding", Revision: 5})
+	if err != nil {
+		t.Fatalf("panel send after legacy binding rejected: %v", err)
+	}
+	if result["revision"] != int64(5) || result["queued"] != true {
+		t.Fatalf("unexpected send result: %#v", result)
+	}
+	if got := d.conversationRevision("legacy-rev"); got != 5 {
+		t.Fatalf("conversation revision = %d, want 5", got)
+	}
+	events, err := ReadJournal("legacy-rev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].ID != "seed" {
+		t.Fatalf("panel history was lost after binding: %#v", events)
+	}
+	q.mu.Lock()
+	q.running = false
+	q.items = nil
+	q.mu.Unlock()
+	reset, err := d.submitPanelConversation(PanelConversationRequest{
+		SessionID: "legacy-rev",
+		Reset:     true,
+		Revision:  5,
+		History:   []JournalEvent{{Type: "message", ID: "seed-2", Role: "user", Text: "new branch"}},
+	})
+	if err != nil {
+		t.Fatalf("post-binding reset rejected: %v", err)
+	}
+	if reset["revision"] != int64(6) {
+		t.Fatalf("reset revision = %v, want 6", reset["revision"])
+	}
+	reloaded, err := LoadFeishuState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := BindingByChat(reloaded, "chat-legacy").HistoryRevision; got != 6 {
+		t.Fatalf("persisted binding revision = %d, want 6", got)
+	}
+	if reloaded.PanelRevisions["legacy-rev"] != 5 {
+		t.Fatalf("panel revision should be preserved, got %d", reloaded.PanelRevisions["legacy-rev"])
+	}
+	if got := EffectiveConversationRevision(reloaded, "legacy-rev"); got != 6 {
+		t.Fatalf("effective revision after reset = %d, want 6", got)
 	}
 }

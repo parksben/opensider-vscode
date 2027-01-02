@@ -156,10 +156,12 @@ func LoadFeishuState() (*FeishuState, error) {
 			binding.CanDissolve = true
 		}
 	}
+	normalizeBindingHistoryRevisions(state)
 	return state, nil
 }
 
 func SaveFeishuState(state *FeishuState) error {
+	normalizeBindingHistoryRevisions(state)
 	if err := os.MkdirAll(paths.ConnectorFeishuDir(), 0o700); err != nil {
 		return err
 	}
@@ -168,6 +170,49 @@ func SaveFeishuState(state *FeishuState) error {
 		return err
 	}
 	return writeAtomic(feishuStatePath(), raw, 0o600)
+}
+
+// EffectiveConversationRevision returns the authoritative branch revision for a
+// session. A binding created from an existing panel session can lag behind the
+// panel branch revision in older state files; adopt the higher value so the UI
+// and daemon agree without discarding either side's history.
+func EffectiveConversationRevision(state *FeishuState, sessionID string) int64 {
+	if state == nil {
+		return 0
+	}
+	if sessionID == FeishuMainSessionID {
+		return state.MainHistoryRevision
+	}
+	if binding := BindingBySession(state, sessionID); binding != nil {
+		if binding.Origin == "external" {
+			return binding.HistoryRevision
+		}
+		revision := binding.HistoryRevision
+		if panelRevision := state.PanelRevisions[sessionID]; panelRevision > revision {
+			revision = panelRevision
+		}
+		return revision
+	}
+	return state.PanelRevisions[sessionID]
+}
+
+// normalizeBindingHistoryRevisions repairs state written by older builds that
+// created a binding after panel resets without seeding the binding revision.
+func normalizeBindingHistoryRevisions(state *FeishuState) bool {
+	if state == nil || len(state.PanelRevisions) == 0 {
+		return false
+	}
+	changed := false
+	for _, binding := range state.Bindings {
+		if binding == nil || binding.Origin == "external" || binding.SessionID == "" || binding.SessionID == FeishuMainSessionID {
+			continue
+		}
+		if revision := state.PanelRevisions[binding.SessionID]; revision > binding.HistoryRevision {
+			binding.HistoryRevision = revision
+			changed = true
+		}
+	}
+	return changed
 }
 
 // SortedBindings returns bindings in a deterministic order: most recently

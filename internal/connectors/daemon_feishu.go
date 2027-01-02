@@ -1101,6 +1101,7 @@ func (d *Daemon) createGroup(ctx context.Context, sessionID, title, cwd, provide
 		Name:               name,
 		SessionID:          sessionID,
 		Origin:             strings.TrimSpace(origin),
+		HistoryRevision:    state.PanelRevisions[sessionID],
 		CanDissolve:        true,
 		Cwd:                strings.TrimSpace(cwd),
 		ProviderID:         strings.TrimSpace(providerID),

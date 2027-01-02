@@ -1181,3 +1181,54 @@ func TestUnbindWithoutBindingClearsOrphanJournal(t *testing.T) {
 		t.Fatal("unrelated binding should be preserved")
 	}
 }
+
+func TestCreateGroupSeedsPanelHistoryRevision(t *testing.T) {
+	setupTestHome(t)
+	installStubLarkCLI(t)
+	store := NewStore()
+	enabled := true
+	if _, err := store.SaveBuiltin(IDFeishu, map[string]string{
+		"profile": "opensider-test", "appId": "cli_test", "authMode": "managed",
+		"ownerOpenId": "ou_owner", "ownerName": "Owner", "authorized": "1", "permissionsOk": "1",
+	}, nil, nil, &enabled); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveFeishuState(&FeishuState{
+		OwnerOpenID:    "ou_owner",
+		OwnerName:      "Owner",
+		Bindings:       map[string]*FeishuBinding{},
+		PanelRevisions: map[string]int64{"session-rev": 5},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d := NewDaemon()
+	result, err := d.createGroup(context.Background(), "session-rev", "Revision chat", "/tmp", "copilot", "auto", "", "", "session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result["chatId"] != "oc_123" {
+		t.Fatalf("unexpected result: %#v", result)
+	}
+	state, err := LoadFeishuState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := BindingBySession(state, "session-rev")
+	if binding == nil || binding.HistoryRevision != 5 {
+		t.Fatalf("binding did not inherit panel revision: %#v", binding)
+	}
+	if got := EffectiveConversationRevision(state, "session-rev"); got != 5 {
+		t.Fatalf("effective revision = %d, want 5", got)
+	}
+	// Existing bindings from older state files are normalized on lookup too.
+	state.Bindings[binding.ChatID].HistoryRevision = 0
+	writeRawFeishuState(t, state)
+	again, err := d.createGroup(context.Background(), "session-rev", "Revision chat", "/tmp", "copilot", "auto", "", "", "session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	existing, ok := again["binding"].(*FeishuBinding)
+	if !ok || existing.HistoryRevision != 5 {
+		t.Fatalf("existing binding was not normalized: %#v", again["binding"])
+	}
+}

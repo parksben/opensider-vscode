@@ -303,3 +303,9 @@
 - **覆盖范围**：覆盖 `finishTask` 的飞书会话/群聊/面板回合结果和 `pushPanelReply` 的 UI 回推结论；覆盖浏览器插件与 VS Code 插件。交互卡片、欢迎/设置卡片、定时任务通知卡、纯文本消息和非图片工作区链接保持现状；外链图片不下载不上传。
 - **工作区兼容**：浏览器与 VS Code 插件都使用当前会话真实 workspace root 解析图片；Host/daemon 增量传递 cwd/workspace，缺失时按现有任务/绑定/工作区回退，不改状态 schema、不触碰用户已有会话数据。
 - **权限与文案**：使用现有飞书 `im:resource` scope 与 bot 身份上传，不新增授权流程；Agent prompt/skill 已规定正确的 workspace-relative 图片格式，本期不改 Agent 可见文案，也不新增用户可见提示文案。
+
+## Panel session binding revision inheritance and legacy repair (2027-01-03)
+
+- **Bindings created from panel sessions inherit the branch revision**: creating a Feishu group binding for an existing panel session must seed `historyRevision` from `panelRevisions[sessionId]` instead of zero. Otherwise the next panel send carries the UI revision and the daemon rejects it with history-changed before queueing, so the page flashes, the optimistic message disappears and no task starts.
+- **Existing inconsistent bindings self-heal**: when loading/saving state, a session/bridge binding whose `historyRevision` is lower than the panel revision for the same session adopts the higher value. The repair is idempotent and non-destructive: it keeps `panelRevisions`, journals, session bodies, pins, archived state and unknown data semantics untouched, leaves external bindings and the main session alone, and requires no user cleanup or session recreation.
+- **Strict revision checks remain**: genuinely mismatched UI revisions are still rejected. Reset still increments the authoritative revision once and writes it back; queue/send-now, restore checkpoint, regenerate, edit-resend, duplicate idempotency and interrupt behavior stay unchanged; first group sends keep/merge panel history through `HistorySeeded`.

@@ -102,13 +102,12 @@ func (d *Daemon) submitPanelConversation(req PanelConversationRequest) (map[stri
 			kind = "panel"
 			key = req.SessionID
 			chatID = ""
-			revision = state.PanelRevisions[req.SessionID]
 		} else {
 			key = binding.ChatID
 			chatID = binding.ChatID
-			revision = binding.HistoryRevision
 			kind = "group"
 		}
+		revision = EffectiveConversationRevision(state, req.SessionID)
 	}
 	q := d.queueFor(key)
 	q.mu.Lock()
@@ -359,13 +358,7 @@ func (d *Daemon) conversationRevision(sessionID string) int64 {
 	if err != nil {
 		return 0
 	}
-	if sessionID == FeishuMainSessionID {
-		return state.MainHistoryRevision
-	}
-	if b := BindingBySession(state, sessionID); b != nil {
-		return b.HistoryRevision
-	}
-	return state.PanelRevisions[sessionID]
+	return EffectiveConversationRevision(state, sessionID)
 }
 
 func journalUser(task *chatTask) JournalMessage {
