@@ -162,6 +162,105 @@ func TestRunAutoPermissionPolicySkipsInteractiveHook(t *testing.T) {
 	}
 }
 
+func TestAllowOnceOptionIDPicksOnlyAllowOnce(t *testing.T) {
+	params := map[string]any{"options": []any{
+		map[string]any{"optionId": "always", "name": "Always allow", "kind": "allow_always"},
+		map[string]any{"optionId": "once", "name": "Allow once", "kind": "allow_once"},
+		map[string]any{"optionId": "reject", "name": "Reject", "kind": "reject_once"},
+	}}
+	if id := allowOnceOptionID(params); id != "once" {
+		t.Fatalf("allowOnceOptionID = %q, want once", id)
+	}
+	noOnce := map[string]any{"options": []any{
+		map[string]any{"optionId": "always", "name": "Always allow", "kind": "allow_always"},
+		map[string]any{"optionId": "reject", "name": "Reject", "kind": "reject_once"},
+	}}
+	if id := allowOnceOptionID(noOnce); id != "" {
+		t.Fatalf("allowOnceOptionID without allow_once = %q, want empty", id)
+	}
+	if id := allowOnceOptionID(map[string]any{"options": []any{map[string]any{"optionId": "once"}}}); id != "once" {
+		t.Fatalf("bare once option = %q, want once", id)
+	}
+}
+
+func TestRunAutoApprovePermissionsSelectsAllowOnce(t *testing.T) {
+	t.Setenv("AGENTRUN_FAKE_ACP", "1")
+	t.Setenv("AGENTRUN_FAKE_PERMISSION", "1")
+	t.Setenv("AGENTRUN_FAKE_PERMISSION_STYLE", "opencode")
+	agent := &detect.ResolvedAgent{Profile: detect.AgentProfile{ID: "opencode", Name: "OpenCode"}, Command: os.Args[0], Args: []string{"-test.run=^TestAgentrunFakeACPHelper$"}}
+	called := false
+	result := Run(context.Background(), Options{
+		ProviderID:             "opencode",
+		Agent:                  agent,
+		Prompt:                 "hello",
+		AutoApprovePermissions: true,
+		Interactive: func(_ context.Context, _ string, _ map[string]any) (any, error) {
+			called = true
+			return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": "always"}}, nil
+		},
+	})
+	if result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	if called {
+		t.Fatal("auto-approve fallback called interactive hook for allow_once")
+	}
+	if result.FinalText != "NEW REPLY" {
+		t.Fatalf("result=%+v", result)
+	}
+}
+
+func TestRunAutoApprovePermissionsFallsBackWithoutAllowOnce(t *testing.T) {
+	t.Setenv("AGENTRUN_FAKE_ACP", "1")
+	t.Setenv("AGENTRUN_FAKE_PERMISSION", "1")
+	t.Setenv("AGENTRUN_FAKE_PERMISSION_STYLE", "opencode_no_once")
+	t.Setenv("AGENTRUN_FAKE_EXPECT_OPTION", "reject")
+	agent := &detect.ResolvedAgent{Profile: detect.AgentProfile{ID: "opencode", Name: "OpenCode"}, Command: os.Args[0], Args: []string{"-test.run=^TestAgentrunFakeACPHelper$"}}
+	called := ""
+	result := Run(context.Background(), Options{
+		ProviderID:             "opencode",
+		Agent:                  agent,
+		Prompt:                 "hello",
+		AutoApprovePermissions: true,
+		Interactive: func(_ context.Context, kind string, _ map[string]any) (any, error) {
+			called = kind
+			return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": "reject"}}, nil
+		},
+	})
+	if result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	if called != "permission" {
+		t.Fatalf("interactive hook called with %q, want permission", called)
+	}
+	if result.FinalText != "NEW REPLY" {
+		t.Fatalf("result=%+v", result)
+	}
+}
+
+func TestRunAutoApprovePermissionsKeepsCursorQuestionsInteractive(t *testing.T) {
+	t.Setenv("AGENTRUN_FAKE_ACP", "1")
+	t.Setenv("AGENTRUN_FAKE_CURSOR", "1")
+	agent := &detect.ResolvedAgent{Profile: detect.AgentProfile{ID: "opencode", Name: "OpenCode", VendorPrefixes: []string{"cursor/"}}, Command: os.Args[0], Args: []string{"-test.run=^TestAgentrunFakeACPHelper$"}}
+	called := ""
+	result := Run(context.Background(), Options{
+		ProviderID:             "opencode",
+		Agent:                  agent,
+		Prompt:                 "hello",
+		AutoApprovePermissions: true,
+		Interactive: func(_ context.Context, kind string, _ map[string]any) (any, error) {
+			called = kind
+			return map[string]any{"outcome": map[string]any{"outcome": "answered", "answers": []any{}}}, nil
+		},
+	})
+	if result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	if called != "ask_question" {
+		t.Fatalf("interactive hook called with %q, want ask_question", called)
+	}
+}
+
 func TestRunIdleTimeoutAllowsLongStreamingTurns(t *testing.T) {
 	t.Setenv("AGENTRUN_FAKE_ACP", "1")
 	t.Setenv("AGENTRUN_FAKE_STREAM_COUNT", "6")
@@ -344,7 +443,27 @@ func TestAgentrunFakeACPHelper(t *testing.T) {
 				continue
 			}
 			if os.Getenv("AGENTRUN_FAKE_PERMISSION") == "1" {
-				write(map[string]any{"jsonrpc": "2.0", "id": 900, "method": "session/request_permission", "params": map[string]any{"sessionId": "new-session", "options": []any{map[string]any{"optionId": "allow", "name": "Allow once", "kind": "allow_once"}}}})
+				options := []any{map[string]any{"optionId": "allow", "name": "Allow once", "kind": "allow_once"}}
+				expected := "allow"
+				switch os.Getenv("AGENTRUN_FAKE_PERMISSION_STYLE") {
+				case "opencode":
+					options = []any{
+						map[string]any{"optionId": "once", "name": "Allow once", "kind": "allow_once"},
+						map[string]any{"optionId": "always", "name": "Always allow", "kind": "allow_always"},
+						map[string]any{"optionId": "reject", "name": "Reject", "kind": "reject_once"},
+					}
+					expected = "once"
+				case "opencode_no_once":
+					options = []any{
+						map[string]any{"optionId": "always", "name": "Always allow", "kind": "allow_always"},
+						map[string]any{"optionId": "reject", "name": "Reject", "kind": "reject_once"},
+					}
+					expected = "reject"
+				}
+				if override := os.Getenv("AGENTRUN_FAKE_EXPECT_OPTION"); override != "" {
+					expected = override
+				}
+				write(map[string]any{"jsonrpc": "2.0", "id": 900, "method": "session/request_permission", "params": map[string]any{"sessionId": "new-session", "options": options}})
 				if !scanner.Scan() {
 					os.Exit(2)
 				}
@@ -352,8 +471,21 @@ func TestAgentrunFakeACPHelper(t *testing.T) {
 				_ = json.Unmarshal(scanner.Bytes(), &answer)
 				result, _ := answer["result"].(map[string]any)
 				outcome, _ := result["outcome"].(map[string]any)
-				if outcome["optionId"] != "allow" {
+				if outcome["optionId"] != expected {
 					os.Exit(3)
+				}
+			}
+			if os.Getenv("AGENTRUN_FAKE_CURSOR") == "1" {
+				write(map[string]any{"jsonrpc": "2.0", "id": 901, "method": "cursor/ask_question", "params": map[string]any{
+					"questions": []any{map[string]any{"id": "q1", "prompt": "Confirm?", "options": []any{map[string]any{"id": "yes", "label": "Yes"}}}},
+				}})
+				if !scanner.Scan() {
+					os.Exit(4)
+				}
+				var answer map[string]any
+				_ = json.Unmarshal(scanner.Bytes(), &answer)
+				if _, ok := answer["result"]; !ok {
+					os.Exit(5)
 				}
 			}
 			write(map[string]any{

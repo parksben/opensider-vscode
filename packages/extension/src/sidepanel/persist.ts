@@ -1,4 +1,5 @@
 import type { AttachmentItem, ContextUsage, SkillItem } from "@shared";
+import { normalizeAutoApprovePermissions } from "./permission-memory";
 import type { ChatMessage, ChatPart, TodoItem } from "./chat-types";
 import { buildForkContext as buildForkContextFrom, textOf } from "./fork-context";
 import { detectBrowserLocale, readCachedLocale, type Locale } from "./i18n";
@@ -150,6 +151,8 @@ export type PersistedState = {
   selectedModelByProvider?: Record<string, string>;
   /** 用户显式选过的 Agent 模式，按 provider 分开记：模式集合是每家自己的。 */
   agentModeByProvider?: Record<string, string>;
+  /** OpenCode fallback permission preference per provider; absent = ask every time. */
+  autoApprovePermissionsByProvider?: Record<string, boolean>;
   /** 旧版按 provider → configId 记的配置项值；读取时迁移到当前选中模型下。 */
   agentOptionByProvider?: Record<string, Record<string, string>>;
   /** 用户显式选过的会话配置项值，按 provider → model → configId 记（不同模型互不影响）。 */
@@ -484,6 +487,7 @@ export type LoadedState = {
   selectedModelId: string;
   selectedModelByProvider: Record<string, string>;
   agentModeByProvider: Record<string, string>;
+  autoApprovePermissionsByProvider: Record<string, boolean>;
   agentOptionByModel: AgentOptionMemory;
   selectedProviderId: string;
   onboardingCompleted: boolean;
@@ -537,6 +541,7 @@ function emptyLoaded(savedAt?: string): LoadedState {
     selectedModelId: "",
     selectedModelByProvider: {},
     agentModeByProvider: {},
+    autoApprovePermissionsByProvider: {},
     agentOptionByModel: {},
     selectedProviderId: "",
     onboardingCompleted: false,
@@ -597,6 +602,7 @@ export function fromPersisted(data: PersistedState | undefined | null): LoadedSt
   const selectedProviderId = data.selectedProviderId || (onboardingCompleted ? "cursor" : "");
   const selectedModelByProvider = data.selectedModelByProvider ?? {};
   const agentModeByProvider = data.agentModeByProvider ?? {};
+  const autoApprovePermissionsByProvider = normalizeAutoApprovePermissions(data.autoApprovePermissionsByProvider);
   const agentOptionByModel = normalizeOptionMemory({
     byModel: data.agentOptionByModel,
     legacyByProvider: data.agentOptionByProvider,
@@ -642,6 +648,7 @@ export function fromPersisted(data: PersistedState | undefined | null): LoadedSt
     selectedModelId,
     selectedModelByProvider,
     agentModeByProvider,
+    autoApprovePermissionsByProvider,
     agentOptionByModel,
     selectedProviderId,
     onboardingCompleted,
@@ -672,6 +679,7 @@ export function toPersistedState(state: {
   selectedModelId: string;
   selectedModelByProvider: Record<string, string>;
   agentModeByProvider: Record<string, string>;
+  autoApprovePermissionsByProvider: Record<string, boolean>;
   agentOptionByModel: AgentOptionMemory;
   selectedProviderId: string;
   onboardingCompleted: boolean;
@@ -694,6 +702,9 @@ export function toPersistedState(state: {
     selectedModelId: state.selectedModelId,
     selectedModelByProvider: state.selectedModelByProvider,
       agentModeByProvider: Object.keys(state.agentModeByProvider).length ? state.agentModeByProvider : undefined,
+      autoApprovePermissionsByProvider: Object.keys(state.autoApprovePermissionsByProvider).length
+        ? state.autoApprovePermissionsByProvider
+        : undefined,
     agentOptionByModel: Object.keys(state.agentOptionByModel).length ? state.agentOptionByModel : undefined,
     selectedProviderId: state.selectedProviderId || undefined,
     onboardingCompleted: state.onboardingCompleted || undefined,

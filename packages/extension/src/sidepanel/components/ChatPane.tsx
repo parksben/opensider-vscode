@@ -47,6 +47,7 @@ import type { QueuedMessage } from "../queued-message";
 import { AttachMenu } from "./AttachMenu";
 import { AgentModeSelect } from "./AgentModeSelect";
 import { PermissionOptionSelect } from "./PermissionOptionSelect";
+import { FallbackPermissionSelect } from "./FallbackPermissionSelect";
 import { AgentSelect } from "./AgentSelect";
 import { SendModeSelect } from "./SendModeSelect";
 import { AtMenu } from "./AtMenu";
@@ -125,6 +126,7 @@ export function ChatPane({
   quickCommands,
   agentOptions,
   onAgentOption,
+  fallbackPermission,
   workspacePath,
   statePath,
   hitl,
@@ -225,6 +227,8 @@ export function ChatPane({
   /** 引擎广告的其它会话配置项（推理档位、模型开关…），没广告就是这家不支持。 */
   agentOptions?: AgentOption[];
   onAgentOption?: (configId: string, value: string) => void;
+  /** OpenCode-only fallback permission preference (shown only without a native ACP permission option). */
+  fallbackPermission?: { autoApprove: boolean; onChange: (autoApprove: boolean) => void };
   /** Workspace folder named in the "continue in browser" prompt. */
   workspacePath?: string;
   /** Absolute path of this workspace's `ui-state.json`. */
@@ -1330,6 +1334,14 @@ export function ChatPane({
                 iconOnly={iconOnly === true}
                 onValue={(configId, value) => onAgentOption?.(configId, value)}
               />
+              {!permissionOption && fallbackPermission ? (
+                <FallbackPermissionSelect
+                  locale={locale}
+                  autoApprove={fallbackPermission.autoApprove}
+                  iconOnly={iconOnly === true}
+                  onChange={fallbackPermission.onChange}
+                />
+              ) : null}
               {/* 运行中「引导 / 队列」紧跟权限下拉右边（同一簇、同样 gap-0），不单独占右侧。 */}
               {isRunning && steerAvailable ? (
                 <SendModeSelect

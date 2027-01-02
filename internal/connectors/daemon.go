@@ -28,37 +28,38 @@ import (
 var errDaemonAlreadyRunning = errors.New("connector daemon already running")
 
 type chatTask struct {
-	HistoryRevision  int64
-	OptionValues     map[string]string
-	Kind             string // main | group
-	ChatID           string
-	ReplyChatID      string
-	UserID           string
-	SessionID        string
-	ChatName         string
-	MessageID        string
-	ReplyToMessage   bool
-	UserText         string
-	PromptText       string
-	AlreadyJournaled bool
-	Attachments      []JournalAttachment
-	Media            []mediaRef
-	SenderID         string
-	SenderName       string
-	Profile          string
-	ProviderID       string
-	ModelID          string
-	Cwd              string
-	ReactionID       string
-	reactionDone     chan struct{}
-	UseReaction      bool
-	Allowed          map[string]bool
-	Origin           string
-	PanelOrigin      bool
-	Channel          bool
-	Policy           string
-	ModeID           string
-	AvailableModes   []string
+	HistoryRevision        int64
+	OptionValues           map[string]string
+	Kind                   string // main | group
+	ChatID                 string
+	ReplyChatID            string
+	UserID                 string
+	SessionID              string
+	ChatName               string
+	MessageID              string
+	ReplyToMessage         bool
+	UserText               string
+	PromptText             string
+	AlreadyJournaled       bool
+	Attachments            []JournalAttachment
+	Media                  []mediaRef
+	SenderID               string
+	SenderName             string
+	Profile                string
+	ProviderID             string
+	ModelID                string
+	Cwd                    string
+	ReactionID             string
+	reactionDone           chan struct{}
+	UseReaction            bool
+	Allowed                map[string]bool
+	Origin                 string
+	PanelOrigin            bool
+	Channel                bool
+	Policy                 string
+	AutoApprovePermissions bool
+	ModeID                 string
+	AvailableModes         []string
 }
 
 type chatQueue struct {

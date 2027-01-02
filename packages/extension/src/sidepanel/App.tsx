@@ -1,4 +1,5 @@
 import { acceptsReplayBranch, shouldScrollFeishuAcceptance } from "./replay-boundary";
+import { autoApproveForProvider, isOpenCodeProvider, shouldShowFallbackPermission } from "./permission-memory";
 import { mergeInteractions, pendingInteractionForSession, type FeishuInteraction } from "./feishu-interaction";
 import type {
   AgentInfo,
@@ -243,6 +244,7 @@ export function App() {
   const skillsRef = useRef<SkillItem[]>([]);
   const [agentModeId, setAgentModeId] = useState("");
   const [agentModeByProvider, setAgentModeByProvider] = useState<Record<string, string>>({});
+  const [autoApprovePermissionsByProvider, setAutoApprovePermissionsByProvider] = useState<Record<string, boolean>>({});
   // 引擎广告的其它配置项（推理档位 / 模型开关…）与用户选中的值。按
   // provider → model → configId 记，不同模型的同一种档位互不影响。
   const [agentOptions, setAgentOptions] = useState<AgentOption[]>([]);
@@ -396,6 +398,7 @@ export function App() {
   const shareActiveFileRef = useRef(shareActiveFile);
   const agentModesRef = useRef<AgentModeOption[]>([]);
   const agentModeByProviderRef = useRef<Record<string, string>>({});
+  const autoApprovePermissionsByProviderRef = useRef<Record<string, boolean>>({});
   const agentOptionByModelRef = useRef<AgentOptionMemory>({});
   // 已经发出去的「用户选中的配置项值」（modelId + configId + value），避免 Host 推回的旧值反复重发。
   const appliedAgentOptionRef = useRef<Set<string>>(new Set());
@@ -511,6 +514,7 @@ export function App() {
   skillsRef.current = skills;
   agentsRef.current = agents;
   agentModeByProviderRef.current = agentModeByProvider;
+  autoApprovePermissionsByProviderRef.current = autoApprovePermissionsByProvider;
   agentOptionByModelRef.current = agentOptionByModel;
   drawerPinnedRef.current = drawerPinned;
   selectedProviderRef.current = selectedProviderId;
@@ -586,6 +590,7 @@ export function App() {
     );
     setSelectedModelByProvider(state.selectedModelByProvider);
     setAgentModeByProvider(state.agentModeByProvider);
+    setAutoApprovePermissionsByProvider(state.autoApprovePermissionsByProvider);
     setAgentOptionByModel(state.agentOptionByModel);
     setSelectedProviderId(state.selectedProviderId);
     setOnboardingCompleted(state.onboardingCompleted);
@@ -3532,6 +3537,7 @@ export function App() {
       selectedModelId,
       selectedModelByProvider,
       agentModeByProvider,
+      autoApprovePermissionsByProvider,
       agentOptionByModel,
       selectedProviderId,
       onboardingCompleted,
@@ -3565,6 +3571,7 @@ export function App() {
         selectedModelId,
         selectedModelByProvider,
         agentModeByProvider,
+        autoApprovePermissionsByProvider,
         agentOptionByModel,
         selectedProviderId,
         onboardingCompleted,
@@ -3671,6 +3678,7 @@ export function App() {
     selectedModelId,
     selectedModelByProvider,
     agentModeByProvider,
+    autoApprovePermissionsByProvider,
     agentOptionByModel,
     selectedProviderId,
     onboardingCompleted,
@@ -4117,6 +4125,8 @@ export function App() {
       channel: options.channel === true,
       providerId: provider, modelId: model,
       modeId: agentModeByProviderRef.current[provider] || "",
+      autoApprovePermissions:
+        isOpenCodeProvider(provider) && autoApproveForProvider(autoApprovePermissionsByProviderRef.current, provider),
       optionValues: sessionOptionValues(session, provider, model),
       availableModes: agentModes.map((mode) => mode.id).filter(Boolean),
     }) as {revision?: number};
@@ -4742,6 +4752,15 @@ export function App() {
       availableModes,
     }).catch(() => undefined);
   }, [hydrated, selected?.id, selected?.providerId, selectedProviderId, agentModeByProvider, agentModes]);
+
+  const onFallbackPermissionChange = (autoApprove: boolean) => {
+    const session = sessionsRef.current.find((item) => item.id === selectedIdRef.current);
+    const providerId = session?.providerId || selectedProviderRef.current;
+    if (!providerId) return;
+    const next = { ...autoApprovePermissionsByProviderRef.current, [providerId]: autoApprove };
+    autoApprovePermissionsByProviderRef.current = next;
+    setAutoApprovePermissionsByProvider(next);
+  };
 
   const onAgentModeId = (modeId: string) => {
     setAgentModeId(modeId);
@@ -5930,6 +5949,20 @@ export function App() {
               onAgentModeId={onAgentModeId}
               agentOptions={agentOptions}
               onAgentOption={onAgentOption}
+              fallbackPermission={
+                shouldShowFallbackPermission(
+                  selected.providerId || selectedProviderId,
+                  agentOptions.some((option) => option.category === "permissions"),
+                )
+                  ? {
+                      autoApprove: autoApproveForProvider(
+                        autoApprovePermissionsByProvider,
+                        selected.providerId || selectedProviderId,
+                      ),
+                      onChange: onFallbackPermissionChange,
+                    }
+                  : undefined
+              }
               iconOnly={iconOnly}
               narrowModel={modelNarrow}
               flatActions={actionFlat}

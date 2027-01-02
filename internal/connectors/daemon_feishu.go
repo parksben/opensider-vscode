@@ -1338,6 +1338,15 @@ func feishuGroupPromptContext(task *chatTask, binding *FeishuBinding) string {
 	return fmt.Sprintf("[Current Feishu group chat]\n- chat_id: `%s`\n- chat_name: %s\nReferences like \"this group\", \"当前群\", \"这个群\", or \"本群\" mean this chat. Use this chat_id directly for group actions (such as dissolve, rename, or member lookup) and do not list unrelated groups or ask the user to choose one unless they explicitly mention another group.\n\n", chatID, chatName)
 }
 
+// panelAutoApprovePermissions limits the auto-approve fallback to panel-origin OpenCode
+// turns. Feishu-origin and other Agents keep their existing policy/permission behavior.
+func panelAutoApprovePermissions(task *chatTask, providerID string) bool {
+	if task == nil || !task.PanelOrigin || !task.AutoApprovePermissions {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(providerID), "opencode")
+}
+
 func (d *Daemon) processTask(task *chatTask) {
 	if task == nil {
 		return
@@ -1555,22 +1564,24 @@ func (d *Daemon) processTask(task *chatTask) {
 		permissionPolicy = ""
 	}
 	providerID := agent.Profile.ID
+	autoApprovePermissions := panelAutoApprovePermissions(task, providerID)
 	controlEnv := map[string]string(nil)
 	if d.sessionControlRoot != "" {
 		controlEnv = map[string]string{"OPENSIDER_SESSION_CONTROL_DIR": d.sessionControlRoot}
 	}
 	result := agentrun.Run(taskCtx, agentrun.Options{
-		ProviderID:       providerID,
-		Agent:            agent,
-		Cwd:              cwd,
-		SessionID:        acpSessionID,
-		ModelID:          modelID,
-		OptionValues:     optionValues,
-		Env:              controlEnv,
-		Prompt:           prompt,
-		Interactive:      interactive,
-		PermissionPolicy: permissionPolicy,
-		ModeID:           task.ModeID,
+		ProviderID:             providerID,
+		Agent:                  agent,
+		Cwd:                    cwd,
+		SessionID:              acpSessionID,
+		ModelID:                modelID,
+		OptionValues:           optionValues,
+		Env:                    controlEnv,
+		Prompt:                 prompt,
+		Interactive:            interactive,
+		PermissionPolicy:       permissionPolicy,
+		AutoApprovePermissions: autoApprovePermissions,
+		ModeID:                 task.ModeID,
 		OnUpdate: func(update map[string]any, _ string) {
 			if update == nil || d.activeTaskSilent(active) {
 				return

@@ -33,7 +33,11 @@ type Options struct {
 	Timeout          time.Duration
 	Interactive      InteractionHook
 	PermissionPolicy string
-	ModeID           string
+	// AutoApprovePermissions is the explicit panel fallback for Agents without native ACP
+	// permission options (for example OpenCode): answer only an allow_once permission
+	// request automatically; anything else still goes to the interactive hook.
+	AutoApprovePermissions bool
+	ModeID                 string
 	// OnUpdate receives current-turn ACP updates once the prompt starts; replay emitted
 	// while binding session/load or session/new is intentionally skipped.
 	OnUpdate func(update map[string]any, sessionID string)
@@ -165,6 +169,25 @@ func autoAllowOptionID(params map[string]any) string {
 		return ""
 	}
 	return best
+}
+
+// allowOnceOptionID returns a strictly one-time allow option (ACP kind allow_once).
+// It never picks allow_always/reject, so the panel fallback cannot persist approvals.
+func allowOnceOptionID(params map[string]any) string {
+	for _, option := range mapSlice(params["options"]) {
+		id := str(option["optionId"])
+		if id == "" {
+			id = str(option["id"])
+		}
+		if id == "" {
+			continue
+		}
+		kind := strings.ToLower(strings.TrimSpace(str(option["kind"])))
+		if kind == "allow_once" || (kind == "" && strings.EqualFold(id, "once")) {
+			return id
+		}
+	}
+	return ""
 }
 
 var (
@@ -318,6 +341,12 @@ func Run(parent context.Context, opts Options) Result {
 		},
 		OnPermission: func(id int, params map[string]any, sessionID string) {
 			touch()
+			if opts.AutoApprovePermissions {
+				if optionID := allowOnceOptionID(params); optionID != "" {
+					respond(id, map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": optionID}})
+					return
+				}
+			}
 			if opts.Interactive == nil || opts.PermissionPolicy == "auto" || opts.PermissionPolicy == "unattended" ||
 				(opts.PermissionPolicy == "workspace" && workspaceWritePermission(params)) {
 				if optionID := autoAllowOptionID(params); optionID != "" {
