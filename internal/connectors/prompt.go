@@ -61,8 +61,18 @@ func EnabledConnectorNames() []string {
 	return names
 }
 
+func ExecutionGuidance() string {
+	return "## Long-running commands and scripts\n" +
+		"OpenSider cancels a turn after 5 minutes without new output or tool activity. " +
+		"Do not leave a single command, script, build, download, or wait silent for 5 minutes. " +
+		"If a step may take longer, keep the turn alive: print or stream progress regularly " +
+		"(for example, at least once every 2–3 minutes), split the work into shorter stages " +
+		"and report progress between them, or poll in short intervals instead of one long " +
+		"blocking wait. Prefer commands and scripts that emit incremental output."
+}
+
 func PromptPreamble(binaryPath, driverName, modelName string) string {
-	parts := []string{IdentityPrompt(driverName, modelName)}
+	parts := []string{IdentityPrompt(driverName, modelName), ExecutionGuidance()}
 	if skill := SessionSkill(binaryPath); skill != "" {
 		parts = append(parts, skill)
 	}
@@ -245,11 +255,11 @@ func ProfileJSON(c Connector) string {
 
 // WorkspaceAppendix is appended to workspace AGENTS.md / CLAUDE.md without any credentials.
 func WorkspaceAppendix() string {
-	skill := ConnectorSkill(paths.RuntimeBinaryPath())
-	if strings.TrimSpace(skill) == "" {
-		return ""
+	parts := []string{ExecutionGuidance()}
+	if skill := ConnectorSkill(paths.RuntimeBinaryPath()); strings.TrimSpace(skill) != "" {
+		parts = append(parts, skill)
 	}
-	return "\n\n" + skill + "\n"
+	return "\n\n" + strings.Join(parts, "\n\n") + "\n"
 }
 
 // SessionConfigSkill describes the current conversation's configuration and how to switch
