@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"opensidervscode/internal/agentrun"
@@ -176,13 +177,13 @@ func TestPrepareFeishuMarkdownCapsInlineImages(t *testing.T) {
 		writeWorkspaceImage(t, workspace, name, []byte("x"))
 		markdown.WriteString("![Alt" + string(rune('a'+i)) + "](" + name + ")\n")
 	}
-	uploads := 0
+	var uploads int32
 	out := prepareFeishuMarkdownWithUploader("profile", workspace, markdown.String(), func(_, _, relative string) (string, error) {
-		uploads++
+		atomic.AddInt32(&uploads, 1)
 		return "img_" + filepath.Base(relative), nil
 	})
-	if uploads != maxFeishuInlineImages {
-		t.Fatalf("uploads = %d, want %d", uploads, maxFeishuInlineImages)
+	if got := atomic.LoadInt32(&uploads); got != maxFeishuInlineImages {
+		t.Fatalf("uploads = %d, want %d", got, maxFeishuInlineImages)
 	}
 	if strings.Contains(out, "img_imgk.png") || !strings.Contains(out, "Altk") {
 		t.Fatalf("image beyond cap must degrade to alt text:\n%s", out)
