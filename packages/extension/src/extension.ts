@@ -948,7 +948,15 @@ class ChatViewProvider implements vscode.WebviewViewProvider {
           ? "image/gif"
           : lower.endsWith(".webp")
             ? "image/webp"
-            : "image/jpeg";
+            : lower.endsWith(".svg")
+              ? "image/svg+xml"
+              : lower.endsWith(".bmp")
+                ? "image/bmp"
+                : lower.endsWith(".avif")
+                  ? "image/avif"
+                  : lower.endsWith(".ico")
+                    ? "image/x-icon"
+                    : "image/jpeg";
       this.post({
         type: "host",
         message: {
