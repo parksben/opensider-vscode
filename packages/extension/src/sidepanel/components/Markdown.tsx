@@ -2,7 +2,9 @@ import { Children, isValidElement, memo, type MouseEvent, type ReactNode } from 
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { openAgentLink } from "../open-link";
+import { resolveWorkspaceArtifact, type ResolvedWorkspaceArtifact, type WorkspacePreviewImage } from "../artifact-link";
 import { MermaidBlock } from "./MermaidBlock";
+import { WorkspaceImage } from "./WorkspaceImage";
 
 function fenceLanguage(className?: string): string | undefined {
   const match = /language-([a-z0-9+-]+)/i.exec(className ?? "");
@@ -15,9 +17,22 @@ function codeText(node: ReactNode): string {
 }
 
 export const Markdown = memo(
-  function Markdown({ text }: { text: string }) {
+  function Markdown({
+    text,
+    workspaceRoot,
+    loadWorkspaceImage,
+    onOpenWorkspaceArtifact,
+    onPreviewWorkspaceImage,
+  }: {
+    text: string;
+    workspaceRoot?: string;
+    loadWorkspaceImage?: (path: string) => Promise<string>;
+    onOpenWorkspaceArtifact?: (artifact: ResolvedWorkspaceArtifact) => void;
+    onPreviewWorkspaceImage?: (image: WorkspacePreviewImage) => void;
+  }) {
     const onLink = (event: MouseEvent<HTMLAnchorElement>, href?: string) => {
-      const target = (href ?? "").trim();
+      const artifact = resolveWorkspaceArtifact(href ?? "", workspaceRoot);
+      const target = artifact ? artifact.absolutePath || artifact.relativePath : (href ?? "").trim();
       if (!target) return;
       // The VS Code webview installs its own click listener on the content
       // window (handleInnerClick). When it also runs, it opens the target
@@ -46,6 +61,21 @@ export const Markdown = memo(
                 </a>
               );
             },
+            img({ src, alt }) {
+              const artifact = resolveWorkspaceArtifact(src ?? "", workspaceRoot);
+              if (artifact && artifact.isImage && artifact.absolutePath && loadWorkspaceImage) {
+                return (
+                  <WorkspaceImage
+                    artifact={artifact}
+                    alt={alt}
+                    loadImage={loadWorkspaceImage}
+                    onPreview={onPreviewWorkspaceImage}
+                    onOpenArtifact={onOpenWorkspaceArtifact}
+                  />
+                );
+              }
+              return <img src={src} alt={alt} />;
+            },
             table({ children }) {
               return (
                 <div className="cs-md-table">
@@ -70,5 +100,5 @@ export const Markdown = memo(
       </div>
     );
   },
-  (prev, next) => prev.text === next.text,
+  (prev, next) => prev.text === next.text && prev.workspaceRoot === next.workspaceRoot,
 );

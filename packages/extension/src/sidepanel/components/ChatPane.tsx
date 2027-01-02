@@ -3,6 +3,8 @@ import { openChangeDiff, postExtension, PIN_EVENT, SELECTION_EVENT } from "../br
 import { ArrowDown, AtSign, BrainCircuit, Check, ChevronDown, ChevronRight, Copy, Clock3, File, FileDown, Folder, GitFork, Globe, Hash, Lightbulb, LoaderCircle, Paperclip, Plus, RefreshCw, RotateCcw, Send, Slash, Square, Trash2, TriangleAlert, X } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
 import type { ChatMessage, ChatPart, TodoItem } from "../chat-types";
+import type { ResolvedWorkspaceArtifact, WorkspacePreviewImage } from "../artifact-link";
+import { openAgentLink } from "../open-link";
 import { useComposerHistory } from "../composer-history";
 import { COMPOSER_ICON_PX, MODEL_MENU_MAX_PX, MODEL_MENU_SAFE_PX, MODEL_NARROW_MAX_PX } from "../layout";
 import { AgentOptionSelect } from "./AgentOptionSelect";
@@ -349,6 +351,18 @@ export function ChatPane({
   const editingQueueRef = useRef<string | undefined>(undefined);
   const onEditingQueuedRef = useRef(onEditingQueued);
   const [preview, setPreview] = useState<{ name: string; path: string }>();
+  const workspaceHandlersRef = useRef({ onPreviewImage });
+  workspaceHandlersRef.current = { onPreviewImage };
+  const loadWorkspaceImage = useCallback(
+    (path: string) => workspaceHandlersRef.current.onPreviewImage(path),
+    [],
+  );
+  const onOpenWorkspaceArtifact = useCallback((artifact: ResolvedWorkspaceArtifact) => {
+    openAgentLink(artifact.absolutePath || artifact.relativePath);
+  }, []);
+  const onPreviewWorkspaceImage = useCallback((image: WorkspacePreviewImage) => {
+    setPreview({ name: image.name, path: image.path });
+  }, []);
   /** 右键已上屏的用户消息：在光标处给一个「复制完整内容」的小菜单。 */
   const [messageMenu, setMessageMenu] = useState<{ x: number; y: number; message: ChatMessage } | null>(null);
   const [checkpointTarget, setCheckpointTarget] = useState<ChatMessage | null>(null);
@@ -939,6 +953,10 @@ export function ChatPane({
                 isRunning={isRunning}
                 editingId={editingId}
                 models={models}
+                workspacePath={workspacePath}
+                loadWorkspaceImage={loadWorkspaceImage}
+                onOpenWorkspaceArtifact={onOpenWorkspaceArtifact}
+                onPreviewWorkspaceImage={onPreviewWorkspaceImage}
                 onStartEdit={onStartEdit}
                 onMessageMenu={openMessageMenu}
                 onPreview={openPreview}
@@ -1460,6 +1478,10 @@ const MessageThread = memo(function MessageThread({
   isRunning,
   editingId,
   models,
+  workspacePath,
+  loadWorkspaceImage,
+  onOpenWorkspaceArtifact,
+  onPreviewWorkspaceImage,
   onStartEdit,
   onPreview,
   onFork,
@@ -1474,6 +1496,10 @@ const MessageThread = memo(function MessageThread({
   isRunning: boolean;
   editingId?: string;
   models: AgentModel[];
+  workspacePath?: string;
+  loadWorkspaceImage: (path: string) => Promise<string>;
+  onOpenWorkspaceArtifact: (artifact: ResolvedWorkspaceArtifact) => void;
+  onPreviewWorkspaceImage: (image: WorkspacePreviewImage) => void;
   onStartEdit: (message: ChatMessage) => void;
   onPreview: (item: AttachmentItem) => void;
   onFork: (messageId: string) => void;
@@ -1602,6 +1628,10 @@ const MessageThread = memo(function MessageThread({
             <AssistantMessage
               locale={locale}
               content={message.content}
+              workspacePath={workspacePath}
+              loadWorkspaceImage={loadWorkspaceImage}
+              onOpenWorkspaceArtifact={onOpenWorkspaceArtifact}
+              onPreviewWorkspaceImage={onPreviewWorkspaceImage}
               live={isRunning && message.durationMs == null && message.id === settledLast?.id}
               durationMs={message.durationMs}
             />
@@ -2263,6 +2293,13 @@ function processLabel(locale: Locale, durationMs?: number): string {
   return time ? t(locale, "ranFor").replace("{time}", time) : t(locale, "ran");
 }
 
+type MarkdownWorkspaceProps = {
+  workspacePath?: string;
+  loadWorkspaceImage: (path: string) => Promise<string>;
+  onOpenWorkspaceArtifact: (artifact: ResolvedWorkspaceArtifact) => void;
+  onPreviewWorkspaceImage: (image: WorkspacePreviewImage) => void;
+};
+
 function renderAssistantPart(
   part: ChatPart,
   index: number,
@@ -2271,8 +2308,20 @@ function renderAssistantPart(
   lastIndex?: number,
   /** A later tool call has already been announced after this one. */
   superseded?: boolean,
+  workspace?: MarkdownWorkspaceProps,
 ) {
-  if (part.type === "text") return <Markdown key={index} text={part.text} />;
+  if (part.type === "text") {
+    return (
+      <Markdown
+        key={index}
+        text={part.text}
+        workspaceRoot={workspace?.workspacePath}
+        loadWorkspaceImage={workspace?.loadWorkspaceImage}
+        onOpenWorkspaceArtifact={workspace?.onOpenWorkspaceArtifact}
+        onPreviewWorkspaceImage={workspace?.onPreviewWorkspaceImage}
+      />
+    );
+  }
   if (part.type === "reasoning") {
     return (
       <ReasoningRow
@@ -2388,13 +2437,14 @@ function sameAssistantContent(a: ChatPart[], b: ChatPart[]): boolean {
 }
 
 function sameAssistant(
-  prev: { locale: Locale; content: ChatPart[]; live?: boolean; durationMs?: number },
-  next: { locale: Locale; content: ChatPart[]; live?: boolean; durationMs?: number },
+  prev: { locale: Locale; content: ChatPart[]; workspacePath?: string; live?: boolean; durationMs?: number },
+  next: { locale: Locale; content: ChatPart[]; workspacePath?: string; live?: boolean; durationMs?: number },
 ): boolean {
   return (
     prev.locale === next.locale &&
     prev.live === next.live &&
     prev.durationMs === next.durationMs &&
+    prev.workspacePath === next.workspacePath &&
     sameAssistantContent(prev.content, next.content)
   );
 }
@@ -2403,14 +2453,28 @@ const AssistantMessage = memo(
   function AssistantMessage({
     locale,
     content,
+    workspacePath,
+    loadWorkspaceImage,
+    onOpenWorkspaceArtifact,
+    onPreviewWorkspaceImage,
     live,
     durationMs,
   }: {
     locale: Locale;
     content: ChatPart[];
+    workspacePath?: string;
+    loadWorkspaceImage: (path: string) => Promise<string>;
+    onOpenWorkspaceArtifact: (artifact: ResolvedWorkspaceArtifact) => void;
+    onPreviewWorkspaceImage: (image: WorkspacePreviewImage) => void;
     live?: boolean;
     durationMs?: number;
   }) {
+  const workspaceProps: MarkdownWorkspaceProps = {
+    workspacePath,
+    loadWorkspaceImage,
+    onOpenWorkspaceArtifact,
+    onPreviewWorkspaceImage,
+  };
   if (content.length === 0) {
     return <div className="text-[12px] text-[var(--muted)]">{t(locale, "waiting")}</div>;
   }
@@ -2435,12 +2499,12 @@ const AssistantMessage = memo(
       <div className="min-w-0 max-w-full space-y-1">
         {content.map((part, index) => {
           if (part.type === "text") {
-            return renderAssistantPart(part, index, locale, live, lastIndex, false);
+            return renderAssistantPart(part, index, locale, live, lastIndex, false, workspaceProps);
           }
           if (index !== lastIndex) return null;
           return (
             <div key={index} data-live-step="visible">
-              {renderAssistantPart(part, index, locale, live, lastIndex, hasToolCallAfter(content, index))}
+              {renderAssistantPart(part, index, locale, live, lastIndex, hasToolCallAfter(content, index), workspaceProps)}
             </div>
           );
         })}
@@ -2454,10 +2518,10 @@ const AssistantMessage = memo(
     <div className="min-w-0 max-w-full space-y-1">
       <TextFold label={processLabel(locale, durationMs)} paneClass="cs-process-scroll space-y-1">
         {process.map((part, index) =>
-          renderAssistantPart(part, index, locale, undefined, undefined, hasToolCallAfter(content, index)),
+          renderAssistantPart(part, index, locale, undefined, undefined, hasToolCallAfter(content, index), workspaceProps),
         )}
       </TextFold>
-      {body.map((part, index) => renderAssistantPart(part, cut + index, locale))}
+      {body.map((part, index) => renderAssistantPart(part, cut + index, locale, undefined, undefined, false, workspaceProps))}
     </div>
   );
   },
