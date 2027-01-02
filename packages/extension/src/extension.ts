@@ -1,5 +1,5 @@
 import { copyFile, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import * as vscode from "vscode";
@@ -12,7 +12,7 @@ import {
   type TurnReplayPrompt,
 } from "@shared";
 import { readActiveFile } from "./active-file";
-import { HostProcess, hostBinary, type HostMessage } from "./host";
+import { HostProcess, prepareStableHost, type HostMessage } from "./host";
 import { readSelection, selectionKey, workspaceCwd, type CodeAttachment } from "./selection";
 import { openEditorTabs, openWorkspaceFile, resolveWorkspaceFile, workspaceIdentity } from "./workspace-files";
 import { DiffDocuments, DIFF_SCHEME } from "./diff-doc";
@@ -169,48 +169,6 @@ function editorHtml(webview: vscode.Webview, extensionPath: string, payload: Edi
     `<meta http-equiv="Content-Security-Policy" content="${csp}">\n` +
       `<script nonce="${nonce}">window.__opensiderEditor=${state};window.__opensiderLanguage=${language};</script>\n</head>`,
   );
-}
-
-function prepareStableHost(extensionPath: string): string {
-  const bundled = hostBinary(extensionPath);
-  const override = process.env.OPENSIDER_VSCODE_HOST;
-  if (override && existsSync(override)) return override;
-  const name = process.platform === "win32" ? "opensider-vscode-host.exe" : "opensider-vscode-host";
-  const targetDir = path.join(homeDir(), "runtime", "bin");
-  const target = path.join(targetDir, name);
-  try {
-    mkdirSync(targetDir, { recursive: true });
-    let needsCopy = true;
-    try {
-      const source = statSync(bundled);
-      const current = statSync(target);
-      needsCopy = source.size !== current.size || source.mtimeMs > current.mtimeMs;
-    } catch {
-      needsCopy = true;
-    }
-    if (needsCopy) {
-      const temp = `${target}.tmp-${process.pid}`;
-      copyFileSync(bundled, temp);
-      try {
-        chmodSync(temp, 0o755);
-      } catch {
-        // Windows does not use POSIX mode bits.
-      }
-      try {
-        renameSync(temp, target);
-      } catch (error) {
-        try {
-          unlinkSync(temp);
-        } catch {
-          // ignore cleanup failure
-        }
-        throw error;
-      }
-    }
-  } catch (error) {
-    console.warn("opensider-vscode: could not prepare stable host binary", error);
-  }
-  return existsSync(target) ? target : bundled;
 }
 
 type TurnReplayBuffer = {
@@ -1188,7 +1146,7 @@ async function installSkill(context: vscode.ExtensionContext): Promise<void> {
 
 export function activate(context: vscode.ExtensionContext): void {
   ensureExplorerDragHitTesting();
-  const hostPath = prepareStableHost(context.extensionPath);
+  const hostPath = prepareStableHost(context.extensionPath, { home: homeDir() });
   const provider = new ChatViewProvider(context, hostPath);
   void installSkill(context);
   context.subscriptions.push(
