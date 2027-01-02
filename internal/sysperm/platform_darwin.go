@@ -66,6 +66,11 @@ static int opensider_perm_automation_status(void) {
   return opensider_perm_automation_target_status("com.apple.systemevents", 0);
 }
 
+static int opensider_perm_system_is_chinese(void) {
+  NSString *lang = [[NSLocale preferredLanguages] firstObject] ?: @"";
+  return [lang.lowercaseString hasPrefix:@"zh"] ? 1 : 0;
+}
+
 static int opensider_perm_status(int cap) {
   switch (cap) {
     case 0: return opensider_perm_audio_status();
@@ -287,7 +292,7 @@ var appIcon []byte
 const (
 	helperBundleID        = "com.opensider.permission-helper"
 	helperProtocolVersion = "2"
-	helperRevision        = "2027-01-03"
+	helperRevision        = "2027-01-03.2"
 	helperExecutableName  = "opensider-permission-helper"
 	helperAppName         = "OpenSider Permission Helper.app"
 	helperUILockName      = "permission-helper-ui.lock"
@@ -352,6 +357,145 @@ func helperVersionPath(app string) string {
 
 func helperRevisionPath(app string) string {
 	return filepath.Join(app, "Contents", "Resources", "helper-revision")
+}
+
+type helperUIPrefs struct {
+	Locale       string       `json:"locale,omitempty"`
+	Capabilities []Capability `json:"capabilities,omitempty"`
+}
+
+func helperUIPrefsPath() string {
+	return filepath.Join(filepath.Dir(helperAppPath()), "permission-helper-ui-prefs.json")
+}
+
+func normalizeUILocale(locale string) string {
+	trimmed := strings.TrimSpace(locale)
+	if trimmed == "" {
+		return ""
+	}
+	if IsChinese(trimmed) {
+		return "zh"
+	}
+	return "en"
+}
+
+func systemPreferredUILocale() string {
+	if int(C.opensider_perm_system_is_chinese()) != 0 {
+		return "zh"
+	}
+	return "en"
+}
+
+func loadHelperUIPrefs() helperUIPrefs {
+	raw, err := os.ReadFile(helperUIPrefsPath())
+	if err != nil {
+		return helperUIPrefs{}
+	}
+	var prefs helperUIPrefs
+	if err := json.Unmarshal(raw, &prefs); err != nil {
+		return helperUIPrefs{}
+	}
+	prefs.Locale = normalizeUILocale(prefs.Locale)
+	if len(prefs.Capabilities) > 0 {
+		seen := map[Capability]bool{}
+		filtered := make([]Capability, 0, len(prefs.Capabilities))
+		for _, capability := range prefs.Capabilities {
+			if capability == "" || seen[capability] {
+				continue
+			}
+			seen[capability] = true
+			filtered = append(filtered, capability)
+		}
+		prefs.Capabilities = sortCapabilities(filtered)
+	}
+	return prefs
+}
+
+func sameCapabilities(a, b []Capability) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for index := range a {
+		if a[index] != b[index] {
+			return false
+		}
+	}
+	return true
+}
+
+func saveHelperUIPrefs(locale string, capabilities []Capability, updateCapabilities bool) {
+	existing := loadHelperUIPrefs()
+	next := existing
+	if normalized := normalizeUILocale(locale); normalized != "" {
+		next.Locale = normalized
+	}
+	if updateCapabilities {
+		if len(capabilities) == 0 {
+			next.Capabilities = nil
+		} else {
+			next.Capabilities = sortCapabilities(capabilities)
+		}
+	}
+	if next.Locale == existing.Locale && sameCapabilities(next.Capabilities, existing.Capabilities) {
+		return
+	}
+	path := helperUIPrefsPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		log.Log("permission helper UI prefs mkdir failed: " + err.Error())
+		return
+	}
+	raw, err := json.Marshal(next)
+	if err != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".permission-helper-ui-prefs-*")
+	if err != nil {
+		log.Log("permission helper UI prefs temp failed: " + err.Error())
+		return
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		log.Log("permission helper UI prefs write failed: " + err.Error())
+		return
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		return
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		log.Log("permission helper UI prefs rename failed: " + err.Error())
+		return
+	}
+	cleanup = false
+}
+
+func resolveHelperUILocale(locale string) string {
+	if normalized := normalizeUILocale(locale); normalized != "" {
+		return normalized
+	}
+	if prefs := loadHelperUIPrefs(); prefs.Locale != "" {
+		return prefs.Locale
+	}
+	return systemPreferredUILocale()
+}
+
+func helperFallbackUISpec(statuses map[Capability]Status, app string) helperUISpec {
+	prefs := loadHelperUIPrefs()
+	locale := prefs.Locale
+	if locale == "" {
+		locale = systemPreferredUILocale()
+	}
+	return buildUISpec(statuses, prefs.Capabilities, locale, app, false)
 }
 
 func helperRevisionCurrent(app string) bool {
@@ -914,6 +1058,9 @@ func helperStatusMap() (map[Capability]Status, error) {
 }
 
 func platformReport(locale string) Report {
+	if strings.TrimSpace(locale) != "" {
+		saveHelperUIPrefs(locale, nil, false)
+	}
 	zh := IsChinese(locale)
 	report := Report{Platform: currentPlatform(), HelperPath: helperAppPath(), NativeHelper: true}
 	statuses, err := helperStatusMap()
@@ -1075,6 +1222,7 @@ func buildUISpec(statuses map[Capability]Status, capabilities []Capability, loca
 }
 
 func platformOpen(capabilities []Capability, locale string) (Report, error) {
+	locale = resolveHelperUILocale(locale)
 	report := platformReport(locale)
 	if report.Error != "" {
 		return report, errors.New(report.Error)
@@ -1098,6 +1246,7 @@ func platformOpen(capabilities []Capability, locale string) (Report, error) {
 		requested = AllCapabilities()
 	}
 	resetStaleTCCBeforeAuthorize(requested, statuses)
+	saveHelperUIPrefs(locale, capabilities, true)
 	spec := buildUISpec(statuses, capabilities, locale, app, true)
 	raw, err := json.Marshal(spec)
 	if err != nil {
@@ -1154,21 +1303,26 @@ func helperUIFromArgs(args []string) error {
 	}
 	defer release()
 	var spec helperUISpec
+	specLoaded := false
 	if specPath != "" {
 		raw, err := os.ReadFile(specPath)
 		_ = os.Remove(specPath)
 		if err != nil {
-			return err
-		}
-		if err := json.Unmarshal(raw, &spec); err != nil {
-			return err
+			log.Log("permission helper UI spec unavailable; using saved preferences")
+		} else if err := json.Unmarshal(raw, &spec); err != nil {
+			log.Log("permission helper UI spec invalid; using saved preferences: " + err.Error())
+		} else {
+			specLoaded = true
 		}
 	} else if specJSON != "" {
 		if err := json.Unmarshal([]byte(specJSON), &spec); err != nil {
-			return err
+			log.Log("permission helper inline spec invalid; using saved preferences: " + err.Error())
+		} else {
+			specLoaded = true
 		}
-	} else {
-		spec = buildUISpec(localStatusMap(), AllCapabilities(), "", appBundleFromExecutable(), false)
+	}
+	if !specLoaded {
+		spec = helperFallbackUISpec(localStatusMap(), appBundleFromExecutable())
 	}
 	if spec.BundlePath == "" {
 		spec.BundlePath = appBundleFromExecutable()

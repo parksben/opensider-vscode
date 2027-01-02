@@ -92,3 +92,40 @@ func TestHelperBuildLockIsExclusive(t *testing.T) {
 	release()
 	<-done
 }
+
+func TestHelperUIPrefsPersistLocaleAndCapabilities(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	saveHelperUIPrefs("zh-CN", []Capability{Screen}, true)
+	prefs := loadHelperUIPrefs()
+	if prefs.Locale != "zh" {
+		t.Fatalf("locale = %q, want zh", prefs.Locale)
+	}
+	if got := resolveHelperUILocale(""); got != "zh" {
+		t.Fatalf("resolveHelperUILocale(\"\") = %q, want saved zh", got)
+	}
+	if !reflect.DeepEqual(prefs.Capabilities, []Capability{Screen}) {
+		t.Fatalf("capabilities = %v, want [screen]", prefs.Capabilities)
+	}
+	spec := helperFallbackUISpec(map[Capability]Status{
+		Microphone: StatusNeedsAction,
+		Screen:     StatusGranted,
+	}, "/tmp/helper.app")
+	if spec.Title != "OpenSider 系统权限" {
+		t.Fatalf("fallback title = %q, want Chinese title", spec.Title)
+	}
+	if len(spec.Rows) != 1 || spec.Rows[0].Name != "屏幕录制" {
+		t.Fatalf("fallback rows = %+v, want Chinese screen row", spec.Rows)
+	}
+	// Locale-only updates must preserve the last requested capability scope.
+	saveHelperUIPrefs("en", nil, false)
+	prefs = loadHelperUIPrefs()
+	if prefs.Locale != "en" || !reflect.DeepEqual(prefs.Capabilities, []Capability{Screen}) {
+		t.Fatalf("locale-only update = %+v", prefs)
+	}
+	// Empty locale must not erase the saved locale when capabilities change.
+	saveHelperUIPrefs("", []Capability{Microphone}, true)
+	prefs = loadHelperUIPrefs()
+	if prefs.Locale != "en" || !reflect.DeepEqual(prefs.Capabilities, []Capability{Microphone}) {
+		t.Fatalf("capability update = %+v", prefs)
+	}
+}
