@@ -1187,3 +1187,26 @@ func TestNotifyCronResultRespectsDisabledDelivery(t *testing.T) {
 		t.Fatalf("disabled delivery must not write journal: %#v", events)
 	}
 }
+
+func TestExecutionGuidanceInjectedIntoPromptAndWorkspaceAppendix(t *testing.T) {
+	setupTestHome(t)
+	guidance := ExecutionGuidance()
+	for _, want := range []string{
+		"## Long-running commands and scripts",
+		"cancels a turn after 5 minutes without new output or tool activity",
+		"at least once every 2–3 minutes",
+		"poll in short intervals instead of one long blocking wait",
+		"emit incremental output",
+	} {
+		if !strings.Contains(guidance, want) {
+			t.Fatalf("ExecutionGuidance missing %q:\n%s", want, guidance)
+		}
+	}
+	preamble := PromptPreamble("/tmp/opensider", "Copilot", "auto")
+	if !strings.Contains(preamble, IdentityPrompt("Copilot", "auto")+"\n\n"+guidance) {
+		t.Fatalf("PromptPreamble should include execution guidance after identity:\n%s", preamble)
+	}
+	if appendix := WorkspaceAppendix(); !strings.Contains(appendix, guidance) {
+		t.Fatalf("WorkspaceAppendix missing execution guidance:\n%s", appendix)
+	}
+}
