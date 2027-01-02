@@ -126,7 +126,8 @@ func (c *Client) Start() error {
 	env := os.Environ()
 	env = setEnv(env, "HOME", paths.Home())
 	agentPath := paths.AgentPathEnv(c.launch.Command)
-	if shimDir := sysperm.EnsureAgentCommandShims(); shimDir != "" {
+	shimDir := sysperm.EnsureAgentCommandShims()
+	if shimDir != "" {
 		agentPath = shimDir + string(os.PathListSeparator) + agentPath
 	}
 	env = setEnv(env, "PATH", agentPath)
@@ -145,6 +146,15 @@ func (c *Client) Start() error {
 	}
 	for k, v := range c.launch.Env {
 		env = setEnv(env, k, v)
+	}
+	if shimDir != "" {
+		effectivePath := envValue(env, "PATH")
+		if effectivePath != "" && !strings.HasPrefix(effectivePath, shimDir+string(os.PathListSeparator)) {
+			env = setEnv(env, "PATH", shimDir+string(os.PathListSeparator)+effectivePath)
+		}
+		for k, v := range sysperm.AgentShellEnv(shimDir, envValue(env, "ZDOTDIR"), envValue(env, "BASH_ENV")) {
+			env = setEnv(env, k, v)
+		}
 	}
 	cmd.Env = env
 	stdin, err := cmd.StdinPipe()
@@ -660,6 +670,16 @@ func (c *Client) failAll(err error) {
 	for _, waiter := range pending {
 		waiter.ch <- rpcResult{err: err}
 	}
+}
+
+func envValue(env []string, key string) string {
+	prefix := key + "="
+	for _, item := range env {
+		if strings.HasPrefix(item, prefix) {
+			return item[len(prefix):]
+		}
+	}
+	return ""
 }
 
 func setEnv(env []string, key, value string) []string {

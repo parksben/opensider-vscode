@@ -120,3 +120,9 @@
 - Apple Events/App control is least-privilege: proactively manage only System Events as the single built-in target; never pre-authorize, enumerate, or batch-request other apps. Other apps are prompted by macOS only for the specific target when a real Apple Events operation runs through the Helper; ordinary AppleScript targeted at another app must not trigger System Events onboarding.
 - Automatic permission onboarding covers all interactive user turns (including connector/Feishu interactive sessions) while preserving no-popup rules for startup/replay/utility/title/unattended runs. Camera, Full Disk Access, Files & Folders, notifications, and location are outside the four-capability model; browser page permissions remain handled by the extension's `getNativeUi`.
 - The Helper guide window must follow OpenSider's configured language: after granting a permission, if macOS asks to quit and reopen Helper (the relaunched app may have no launch arguments), the reopened window must still use the language and capability scope from the latest OpenSider request; only when no preference exists may it fall back to the system preferred language, never hardcoded English.
+
+## Agent 登录 Shell 权限路由保持（2027-01-03）
+
+- **登录 Shell 不得绕过权限 Helper**：Agent 通过登录 shell（例如 Qoder 使用的 `zsh -lc` / 交互登录 shell）执行普通命令时，macOS `/etc/zprofile` 的 `path_helper` 会把继承的 `permission-shims` 移到 `/usr/sbin` 之后，导致 `screencapture` 解析到系统原程序、以裸 Host/daemon 身份请求屏幕录制而被 TCC 静默拒绝并生成桌面背景图。Agent 子 shell 启动完成后必须再次把 OpenSider 权限 shim 置于 PATH 最前，使 `screencapture`、`osascript` 等命令始终经单一 Helper 执行。
+- **不改用户文件与授权对象**：修复仅影响 OpenSider 启动的 Agent 子进程环境（不修改用户 `.zprofile`/`.zshrc`/`.bash_profile` 或 `~/.local/bin`，不引导授权裸 Host/Agent CLI）；保留用户原有 zsh/bash 启动配置与自定义内容（原 ZDOTDIR、原 BASH_ENV、自定义环境变量与目录顺序仍生效）。
+- **绝对路径边界**：程序化路由覆盖通过 PATH 解析的普通命令；Agent 显式调用 `/usr/sbin/screencapture` 绝对路径等无法由 PATH 拦截的情况不在本次范围，仍应通过权限状态/错误提示识别。

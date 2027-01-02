@@ -31,6 +31,8 @@ func TestStartPrependsPermissionShimDirToAgentPATH(t *testing.T) {
 	script := "#!/bin/sh\n" +
 		"printf '%s\\n' \"$PATH\" > '" + strings.ReplaceAll(outFile, "'", "'\\''") + "'\n" +
 		"command -v screencapture >> '" + strings.ReplaceAll(outFile, "'", "'\\''") + "' 2>/dev/null || true\n" +
+		"printf 'ZDOTDIR=%s\\n' \"${ZDOTDIR:-}\" >> '" + strings.ReplaceAll(outFile, "'", "'\\''") + "'\n" +
+		"printf 'BASH_ENV=%s\\n' \"${BASH_ENV:-}\" >> '" + strings.ReplaceAll(outFile, "'", "'\\''") + "'\n" +
 		"while IFS= read -r _; do :; done\n"
 	if err := os.WriteFile(agent, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -53,7 +55,7 @@ func TestStartPrependsPermissionShimDirToAgentPATH(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if len(lines) < 2 {
+	if len(lines) < 4 {
 		t.Fatalf("fake agent did not report PATH: %v", lines)
 	}
 	shimDir := filepath.Join(paths.RuntimeDir(), "permission-shims")
@@ -62,5 +64,12 @@ func TestStartPrependsPermissionShimDirToAgentPATH(t *testing.T) {
 	}
 	if lines[1] != filepath.Join(shimDir, "screencapture") {
 		t.Fatalf("resolved screencapture = %q, want shim", lines[1])
+	}
+	hooks := filepath.Join(paths.RuntimeDir(), "permission-shell-hooks")
+	if lines[2] != "ZDOTDIR="+hooks {
+		t.Fatalf("agent ZDOTDIR = %q, want %q", lines[2], hooks)
+	}
+	if lines[3] != "BASH_ENV="+filepath.Join(hooks, "bash-env.sh") {
+		t.Fatalf("agent BASH_ENV = %q", lines[3])
 	}
 }
