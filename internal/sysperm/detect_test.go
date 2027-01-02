@@ -47,12 +47,15 @@ func TestDetectCapabilitiesForRecordingCommands(t *testing.T) {
 		{"video only", `ffmpeg -f avfoundation -i "0:none" -t 5 out.mp4`, []Capability{Screen}},
 		{"x11 screen", "ffmpeg -f x11grab -i :0.0 out.mkv", []Capability{Screen}},
 		{"audio record", "arecord -f cd out.wav", []Capability{Microphone}},
-		{"automation", "osascript -e 'tell application \"Finder\" to activate'", []Capability{Automation}},
+		// Non-System-Events AppleScript targets are prompted per target by macOS
+		// at runtime rather than triggering System Events onboarding.
+		{"other automation target", "osascript -e 'tell application \"Finder\" to activate'", nil},
 		{
 			"accessibility and automation",
 			`osascript -e 'tell application "System Events" to keystroke "k"'`,
 			[]Capability{Accessibility, Automation},
 		},
+		{"linux screenshot", "grim /tmp/shot.png", []Capability{Screen}},
 		{"unrelated command", "git status --short", nil},
 	}
 	for _, tc := range cases {
@@ -74,8 +77,12 @@ func TestCapabilitiesForUpdateReadsCommandArrays(t *testing.T) {
 		"kind":          "execute",
 		"rawInput":      map[string]any{"command": []any{"osascript", "-e", "tell application \"Finder\" to activate"}},
 	}
-	if got := CapabilitiesForUpdate(update); !reflect.DeepEqual(got, []Capability{Automation}) {
-		t.Fatalf("array command = %v, want automation", got)
+	if got := CapabilitiesForUpdate(update); len(got) != 0 {
+		t.Fatalf("array command = %v, want none for non-System-Events target", got)
+	}
+	update["rawInput"] = map[string]any{"command": []any{"osascript", "-e", "tell application \"System Events\" to keystroke \"a\""}}
+	if got := CapabilitiesForUpdate(update); !reflect.DeepEqual(got, []Capability{Accessibility, Automation}) {
+		t.Fatalf("array System Events command = %v, want accessibility+automation", got)
 	}
 }
 

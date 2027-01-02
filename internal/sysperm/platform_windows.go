@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-func autoOnboardingSupported() bool { return false }
+func autoOnboardingSupported() bool { return true }
 
 func platformHelperMain(args []string) {}
 

@@ -50,16 +50,20 @@ static int opensider_perm_accessibility_status(void) {
   return AXIsProcessTrusted() ? 0 : 1;
 }
 
-static int opensider_perm_automation_status(void) {
-  const char *bundle = "com.apple.systemevents";
+static int opensider_perm_automation_target_status(const char *bundle, int ask) {
+  if (!bundle || !*bundle) return 3;
   AEAddressDesc target;
   OSStatus create = AECreateDesc(typeApplicationBundleID, bundle, (long)strlen(bundle), &target);
   if (create != noErr) return 3;
-  OSStatus status = AEDeterminePermissionToAutomateTarget(&target, typeWildCard, typeWildCard, false);
+  OSStatus status = AEDeterminePermissionToAutomateTarget(&target, typeWildCard, typeWildCard, ask ? true : false);
   AEDisposeDesc(&target);
   if (status == noErr) return 0;
   if (status == errAEEventNotPermitted || status == errAEEventWouldRequireUserConsent) return 1;
   return 3;
+}
+
+static int opensider_perm_automation_status(void) {
+  return opensider_perm_automation_target_status("com.apple.systemevents", 0);
 }
 
 static int opensider_perm_status(int cap) {
@@ -283,6 +287,7 @@ var appIcon []byte
 const (
 	helperBundleID        = "com.opensider.permission-helper"
 	helperProtocolVersion = "2"
+	helperRevision        = "2027-01-03"
 	helperExecutableName  = "opensider-permission-helper"
 	helperAppName         = "OpenSider Permission Helper.app"
 	helperUILockName      = "permission-helper-ui.lock"
@@ -294,12 +299,13 @@ type helperStatusRow struct {
 }
 
 type helperExecRequest struct {
-	Command    string   `json:"command"`
-	Args       []string `json:"args"`
-	Dir        string   `json:"dir"`
-	Env        []string `json:"env"`
-	TimeoutMs  int      `json:"timeoutMs"`
-	ResultPath string   `json:"resultPath"`
+	Command      string   `json:"command"`
+	Args         []string `json:"args"`
+	Dir          string   `json:"dir"`
+	Env          []string `json:"env"`
+	TimeoutMs    int      `json:"timeoutMs"`
+	ResultPath   string   `json:"resultPath"`
+	StreamSocket string   `json:"streamSocket,omitempty"`
 }
 
 type helperExecResult struct {
@@ -342,6 +348,31 @@ func helperBinaryPath(app string) string {
 
 func helperVersionPath(app string) string {
 	return filepath.Join(app, "Contents", "Resources", "helper-version")
+}
+
+func helperRevisionPath(app string) string {
+	return filepath.Join(app, "Contents", "Resources", "helper-revision")
+}
+
+func helperRevisionCurrent(app string) bool {
+	raw, err := os.ReadFile(helperRevisionPath(app))
+	return err == nil && strings.TrimSpace(string(raw)) == helperRevision
+}
+
+func helperNeedsRebuild(app string) bool {
+	version, err := os.ReadFile(helperVersionPath(app))
+	if err != nil || strings.TrimSpace(string(version)) != helperProtocolVersion {
+		return true
+	}
+	if !helperRevisionCurrent(app) {
+		return true
+	}
+	binary := helperBinaryPath(app)
+	st, err := os.Stat(binary)
+	if err != nil || st.IsDir() {
+		return true
+	}
+	return !helperCompatibleWithSystem(binary)
 }
 
 func helperUILockPath() string {
@@ -451,21 +482,44 @@ func helperCompatibleWithSystem(path string) bool {
 
 var helperEnsureMu sync.Mutex
 
+func helperBuildLockPath() string {
+	return filepath.Join(filepath.Dir(helperAppPath()), "permission-helper-build.lock")
+}
+
+func lockHelperBuild() (func(), error) {
+	path := helperBuildLockPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX); err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	return func() {
+		_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+		_ = file.Close()
+	}, nil
+}
+
 func ensureHelperApp() (string, error) {
 	helperEnsureMu.Lock()
 	defer helperEnsureMu.Unlock()
 
 	app := helperAppPath()
-	if marker, err := os.ReadFile(helperVersionPath(app)); err == nil &&
-		strings.TrimSpace(string(marker)) == helperProtocolVersion {
-		if st, err := os.Stat(helperBinaryPath(app)); err == nil && !st.IsDir() {
-			if helperCompatibleWithSystem(helperBinaryPath(app)) {
-				clearQuarantine(app)
-				return app, nil
-			}
-			log.Log("permission helper minimum macOS version is newer than current system; rebuilding")
-		}
+	release, err := lockHelperBuild()
+	if err != nil {
+		return "", fmt.Errorf("lock permission helper build: %w", err)
 	}
+	defer release()
+	if !helperNeedsRebuild(app) {
+		clearQuarantine(app)
+		return app, nil
+	}
+	log.Log("permission helper needs rebuild; replacing the single shared Helper in place")
 
 	exe, err := os.Executable()
 	if err != nil {
@@ -502,6 +556,10 @@ func ensureHelperApp() (string, error) {
 		return "", err
 	}
 	if err := os.WriteFile(filepath.Join(resources, "helper-version"), []byte(helperProtocolVersion+"\n"), 0o644); err != nil {
+		_ = os.RemoveAll(tmp)
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(resources, "helper-revision"), []byte(helperRevision+"\n"), 0o644); err != nil {
 		_ = os.RemoveAll(tmp)
 		return "", err
 	}
@@ -1152,6 +1210,93 @@ func helperStatusFromArgs(args []string) error {
 	return os.WriteFile(statusPath, raw, 0o600)
 }
 
+type helperAutomationTargetResult struct {
+	Target string `json:"target"`
+	Status Status `json:"status"`
+}
+
+func helperAutomationTargetFromArgs(args []string) error {
+	target := ""
+	statusPath := ""
+	prompt := false
+	for index := 0; index < len(args); index += 1 {
+		switch args[index] {
+		case "--automation-target":
+			if index+1 < len(args) {
+				target = strings.TrimSpace(args[index+1])
+				index += 1
+			}
+		case "--status-file":
+			if index+1 < len(args) {
+				statusPath = args[index+1]
+				index += 1
+			}
+		case "--prompt":
+			prompt = true
+		}
+	}
+	if target == "" {
+		return errors.New("missing --automation-target")
+	}
+	if statusPath == "" {
+		return errors.New("missing --status-file")
+	}
+	if !prompt && target == "com.apple.systemevents" {
+		ensureAutomationTargetRunning()
+	}
+	cTarget := C.CString(target)
+	defer C.free(unsafe.Pointer(cTarget))
+	ask := C.int(0)
+	if prompt {
+		ask = 1
+	}
+	status := statusCodeToStatus(int(C.opensider_perm_automation_target_status(cTarget, ask)))
+	raw, err := json.Marshal(helperAutomationTargetResult{Target: target, Status: status})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(statusPath, raw, 0o600)
+}
+
+// AutomationTargetStatus queries one explicit Apple Events target app through
+// the shared Helper. The Helper only prompts that target when prompt is true;
+// no other apps are enumerated or pre-authorized.
+func AutomationTargetStatus(target string, prompt bool) (Status, error) {
+	target = strings.TrimSpace(target)
+	if target == "" {
+		return StatusUnknown, errors.New("empty automation target")
+	}
+	app, err := ensureHelperApp()
+	if err != nil {
+		return StatusUnknown, err
+	}
+	tmp, err := os.CreateTemp("", "opensider-perm-auto-*.json")
+	if err != nil {
+		return StatusUnknown, err
+	}
+	statusPath := tmp.Name()
+	_ = tmp.Close()
+	defer os.Remove(statusPath)
+	args := []string{"-n", app, "--args", "--permission-helper", "--automation-target", target, "--status-file", statusPath}
+	if prompt {
+		args = append(args, "--prompt")
+	}
+	if out, launchErr := exec.Command("open", args...).CombinedOutput(); launchErr != nil {
+		return StatusUnknown, fmt.Errorf("query automation target: %w: %s", launchErr, strings.TrimSpace(string(out)))
+	}
+	for attempt := 0; attempt < 60; attempt += 1 {
+		raw, readErr := os.ReadFile(statusPath)
+		if readErr == nil && len(raw) > 0 {
+			var result helperAutomationTargetResult
+			if err := json.Unmarshal(raw, &result); err == nil {
+				return result.Status, nil
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return StatusUnknown, errors.New("query automation target: permission helper did not return status")
+}
+
 func helperExecFromArgs(args []string) error {
 	requestPath := ""
 	for index := 0; index < len(args); index += 1 {
@@ -1170,6 +1315,9 @@ func helperExecFromArgs(args []string) error {
 	var request helperExecRequest
 	if err := json.Unmarshal(raw, &request); err != nil {
 		return err
+	}
+	if request.StreamSocket != "" {
+		return helperExecStream(request)
 	}
 	result := helperExecResult{}
 	if strings.TrimSpace(request.Command) == "" {
@@ -1224,13 +1372,21 @@ func helperUIRequestFromArgs(args []string) error {
 func platformHelperMain(args []string) {
 	mode := ""
 	for _, arg := range args {
-		switch arg {
-		case "--status-file":
-			mode = "status"
-		case "--exec-request":
-			mode = "exec"
-		case "--ui-spec", "--ui":
-			mode = "ui"
+		if arg == "--automation-target" {
+			mode = "automation-target"
+			break
+		}
+	}
+	if mode == "" {
+		for _, arg := range args {
+			switch arg {
+			case "--status-file":
+				mode = "status"
+			case "--exec-request":
+				mode = "exec"
+			case "--ui-spec", "--ui":
+				mode = "ui"
+			}
 		}
 	}
 	var err error
@@ -1239,6 +1395,8 @@ func platformHelperMain(args []string) {
 		err = helperStatusFromArgs(args)
 	case "exec":
 		err = helperExecFromArgs(args)
+	case "automation-target":
+		err = helperAutomationTargetFromArgs(args)
 	default:
 		err = helperUIFromArgs(args)
 	}
@@ -1274,6 +1432,9 @@ func platformRun(args []string, timeoutMs int) (int, error) {
 		Env:        os.Environ(),
 		TimeoutMs:  timeoutMs,
 		ResultPath: resultPath,
+	}
+	if helperRevisionCurrent(app) {
+		return runHelperExecStreamRequest(app, request, timeoutMs)
 	}
 	raw, err := json.Marshal(request)
 	if err != nil {

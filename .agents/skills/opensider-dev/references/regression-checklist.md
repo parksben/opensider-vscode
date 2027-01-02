@@ -65,3 +65,10 @@ Detailed invariants and layer boundaries are in [state-mirror-safety.md](./state
 - Composer/Agent/permission changes: run `verify-agent-modes-ui.mjs`, `verify-agent-modes.mjs` (default and `FAKE_OPTIONS=opencode FAKE_MODES=config`), `verify-composer-opencode-options.mjs`, `verify-session-model.mjs`, `verify-first-connect.mjs`, `verify-agent-switch*.mjs`, `verify-composer-layout.mjs`, and browser `verify-tab-control.mjs`; confirm old four-level menu absent and ACP `permissions` option behavior in both repos.
 - Automation/notification changes: run Go `internal/automation` and `internal/connectors` tests, Host automation protocol tests, and browser `verify-ui-polish.mjs` with assertions for hidden card `lastError`, detail error, conditional Feishu delivery section, bot default, multi-group selection, saved `crons.json`; verify legacy jobs remain bot-only and Feishu-disabled sends nothing.
 - Keep both repos mirrored and re-run state mirror/cache/archive safety harnesses because panel persisted fields and wire protocol changed.
+
+## Added validation for 2027-01-03 single-Helper permission routing
+
+- Verify upgrader preserves exactly one `OpenSider Permission Helper.app` (same path/bundle ID), keeps `helper-version=2`, updates `helper-revision`, resets Helper TCC grants to `needs_action` once, and lets old/new hosts coexist without rebuilding/reverting the Helper or adding a second app.
+- Verify macOS Agent PATH shims route `screencapture`, `osascript` (including stdin), conditional `ffmpeg`/`sox`, and `cliclick` through the Helper; missing screen permission fails visibly instead of writing a blank image.
+- Verify only System Events is proactively managed for Automation; other AppleScript targets do not trigger System Events onboarding and are prompted per target at runtime.
+- Run both Go suites sequentially (parallel browser/VS Code runs can starve connector timing tests), check Windows/Linux cross-compilation, and smoke-test a real screenshot/AppleScript plus unchanged user data.

@@ -15,6 +15,7 @@ import (
 	"opensidervscode/internal/detect"
 	"opensidervscode/internal/log"
 	"opensidervscode/internal/protocol"
+	"opensidervscode/internal/sysperm"
 )
 
 type InteractionHook func(ctx context.Context, kind string, params map[string]any) (any, error)
@@ -334,6 +335,9 @@ func Run(parent context.Context, opts Options) Result {
 				recorder.appendText(extractChunkText(update["content"]))
 			case "tool_call", "tool_call_update":
 				recorder.noteTool(update)
+			}
+			if recorder.recording() && opts.Interactive != nil && opts.PermissionPolicy != "unattended" {
+				sysperm.AutoEnsureUpdate(update)
 			}
 			if opts.OnUpdate != nil && recorder.recording() {
 				opts.OnUpdate(update, sessionID)

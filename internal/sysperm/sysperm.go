@@ -147,6 +147,36 @@ func rowStatus(report Report, capability Capability) Status {
 	return StatusUnknown
 }
 
+func requiredCapabilitiesGranted(required []Capability) bool {
+	report := StatusReport("")
+	if report.Error != "" {
+		fmt.Fprintln(os.Stderr, report.Error)
+		return false
+	}
+	ok := true
+	for _, capability := range required {
+		status := rowStatus(report, capability)
+		if status == StatusGranted || status == StatusNotRequired {
+			continue
+		}
+		ok = false
+		printed := false
+		for _, row := range report.Rows {
+			if row.Capability == capability {
+				if row.Detail != "" {
+					fmt.Fprintln(os.Stderr, row.Detail)
+					printed = true
+				}
+				break
+			}
+		}
+		if !printed {
+			fmt.Fprintln(os.Stderr, statusLabel(status, false))
+		}
+	}
+	return ok
+}
+
 func hasCapability(list []Capability, capability Capability) bool {
 	for _, item := range list {
 		if item == capability {
@@ -256,7 +286,10 @@ func detectCapabilities(command string) []Capability {
 		caps = appendCapability(caps, Screen)
 	}
 	if strings.Contains(text, "x11grab") || strings.Contains(text, "gdigrab") ||
-		strings.Contains(text, "kmsgrab") || strings.Contains(text, "pipewire") {
+		strings.Contains(text, "kmsgrab") || strings.Contains(text, "pipewire") ||
+		strings.Contains(text, "grim") || strings.Contains(text, "wf-recorder") ||
+		strings.Contains(text, "gnome-screenshot") || strings.Contains(text, "spectacle") ||
+		strings.Contains(text, "scrot") {
 		caps = appendCapability(caps, Screen)
 	}
 	if strings.Contains(text, "avfoundation") {
@@ -278,9 +311,6 @@ func detectCapabilities(command string) []Capability {
 			caps = appendCapability(caps, Microphone)
 		}
 	}
-	if strings.Contains(text, "osascript") {
-		caps = appendCapability(caps, Automation)
-	}
 	if strings.Contains(text, "system events") || strings.Contains(text, "keystroke") ||
 		strings.Contains(text, "key code") || strings.Contains(text, "ui element") ||
 		strings.Contains(text, "cliclick") || strings.Contains(text, "xdotool") ||
@@ -288,7 +318,11 @@ func detectCapabilities(command string) []Capability {
 		(strings.Contains(text, "osascript") && strings.Contains(text, "click at")) {
 		caps = appendCapability(caps, Accessibility)
 	}
-	if strings.Contains(text, "tell application") && !hasCapability(caps, Automation) {
+	// OpenSider proactively manages only System Events as the Automation target.
+	// Other Apple Events targets are prompted per target by macOS when the
+	// Helper-backed command actually runs, not via broad onboarding.
+	if strings.Contains(text, "system events") &&
+		(strings.Contains(text, "osascript") || strings.Contains(text, "tell application")) {
 		caps = appendCapability(caps, Automation)
 	}
 	return sortCapabilities(caps)
@@ -347,6 +381,7 @@ func RunCLI(args []string) int {
 	jsonOut := false
 	timeoutMs := 0
 	var capabilityArgs []string
+	var requireArgs []string
 	var commandArgs []string
 	collectCommand := false
 
@@ -366,6 +401,11 @@ func RunCLI(args []string) int {
 			locale = rest[index]
 		case strings.HasPrefix(arg, "--lang="):
 			locale = strings.TrimPrefix(arg, "--lang=")
+		case arg == "--require" && index+1 < len(rest):
+			index += 1
+			requireArgs = append(requireArgs, rest[index])
+		case strings.HasPrefix(arg, "--require="):
+			requireArgs = append(requireArgs, strings.TrimPrefix(arg, "--require="))
 		case arg == "--timeout" && index+1 < len(rest):
 			index += 1
 			fmt.Sscanf(rest[index], "%d", &timeoutMs)
@@ -406,6 +446,16 @@ func RunCLI(args []string) int {
 		if len(commandArgs) == 0 {
 			fmt.Fprintln(os.Stderr, "usage: opensider permissions run -- <command> [args...]")
 			return 2
+		}
+		if len(requireArgs) > 0 {
+			required, err := ParseCapabilities(requireArgs)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 2
+			}
+			if !requiredCapabilitiesGranted(required) {
+				return 1
+			}
 		}
 		code, err := runCommand(commandArgs, timeoutMs)
 		if err != nil {

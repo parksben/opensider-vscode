@@ -18,6 +18,7 @@ import (
 	"opensidervscode/internal/log"
 	"opensidervscode/internal/paths"
 	"opensidervscode/internal/protocol"
+	"opensidervscode/internal/sysperm"
 )
 
 type Launch struct {
@@ -124,7 +125,11 @@ func (c *Client) Start() error {
 	cmd.Dir = c.launch.Cwd
 	env := os.Environ()
 	env = setEnv(env, "HOME", paths.Home())
-	env = setEnv(env, "PATH", paths.AgentPathEnv(c.launch.Command))
+	agentPath := paths.AgentPathEnv(c.launch.Command)
+	if shimDir := sysperm.EnsureAgentCommandShims(); shimDir != "" {
+		agentPath = shimDir + string(os.PathListSeparator) + agentPath
+	}
+	env = setEnv(env, "PATH", agentPath)
 	tmpdir, stop := addonenv.Prepare(c.launch.Profile.ID, c.launch.Command)
 	c.mu.Lock()
 	if c.sweepStop != nil {
